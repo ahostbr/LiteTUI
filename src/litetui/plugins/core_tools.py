@@ -150,7 +150,7 @@ def powershell_exe() -> str | None:
 #:
 #: 🔴 T1397-B: NEVER Git's LAUNCHER, `<Git>\bin\bash.exe`. It is a wrapper that starts the real
 #: `<Git>\usr\bin\bash.exe`, and each start leaked ~1 kernel Token object (measured 2026-11-26,
-#: C:\Projects\.scratch\T1397\spawn-test*.txt; usr\bin\bash.exe leaked none). So the real bash is
+#: the T1397-A spawn test; usr\bin\bash.exe leaked none). So the real bash is
 #: run directly and given what the launcher would have given it (`bash_env`). Order:
 #: $CLAUDE_CODE_GIT_BASH_PATH when set and present, then the well-known usr\bin paths, then PATH.
 #: A launcher path from any of them is swapped for its own usr\bin\bash.exe.
