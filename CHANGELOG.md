@@ -18,6 +18,26 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
+Inkling's fine thinking numbers wherever a level is picked, no extra model call for card titles, and a bash tool that starts Git's real `bash.exe`. Nothing here has been checked end to end by the maintainer.
+
+### Added
+- **Inkling's thinking levels are offered as numbers.** On a server that carries a number (Basalt, llama.cpp), `/think` lists 0 (off), 0.1 to 0.9 and 0.99, each with its preset name, for example `0.7 · medium`. Picking one sends that number; Basalt gets it as hundredths (0.4 goes out as 40). Preset names can still be typed (`/think high`). Other models keep their named levels.
+- **The same number rows in Settings and `/modelcfg`.** Settings > Thinking level, Compact thinking level and the per-model override in `/modelcfg` show the grid for those models. The number box stays for a number that is not on the grid.
+
+### Changed
+- **A card's title no longer costs a model call.** A card with a `<recap>` keeps that as its title. A card without one is titled from its first line of prose, and a thinking-only card from its first sentence. The side request that used to write titles is gone, on every engine, so it no longer breaks the engine's prompt cache between turns. Titles stored by older builds still show when a conversation is reopened.
+
+### Fixed
+- **The thinking scale is read before a model is serving.** With Basalt chosen and nothing started, the header said `think:max` and `/think` listed names. The scale is now read from the chosen pack, and read again after `/model` picks another.
+- **A numeric `--thinking-level`, or a number saved for a seat, no longer blocks the launch prompt.** It was compared with the list of level names and always refused.
+- **The bash tool and the monitor tool start Git's `usr\bin\bash.exe`**, not the `bin\bash.exe` launcher. On Windows each start of the launcher left one kernel Token object behind until reboot. The child gets the `MSYSTEM` and `PATH` the launcher would have set, so `git`, `curl` and the usual tools resolve as before.
+- **A leftover copy of a retired prompt in a seat's folder no longer stops LiteTUI from starting.** After `card-summary.md` left the shipped prompts, a seat that still held a copy failed at startup with "Per-seat override refused: card-summary.md is global-only".
+
+### Removed
+- `prompts/card-summary.md` and `scripts/card_summary_live_check.py`, which only the removed side request used.
+
 ## [0.32.0] - 2026-11-26
 
 Thinking levels that follow each model's own scale and take a number, an outbound blocklist for tool paths, and Inkling 2 Mini as a Basalt model. Nothing here has been checked end to end by the maintainer.
