@@ -172,7 +172,7 @@ FIELD_DESCRIPTIONS = {
     "basalt_config": "The .basalt pack served at the next Basalt engine start; blank uses the one pack the install holds.",
     "basalt_packs_dir": "A second folder of .basalt packs, such as one on another drive; /model lists its packs with the install's own.",
     "basalt_max_context": "Context tokens Basalt is started with; blank is 131,072. Up to 262,144.",
-    "basalt_kv": "How the KV cache is stored: fp16, int8, q4_0 or k8v4. Blank is int8 above 8,192 tokens of context.",
+    "basalt_kv": "How the KV cache is stored: fp16, int8, q4_0 or k8v4. Blank is int8 above 8,192 tokens of context (always int8 for Inkling 2, which also takes fp8).",
     "basalt_vram_reserve_mib": "VRAM Basalt leaves free for other programs; the expert cache gets the rest. Blank is Basalt's 700.",
     "basalt_expert_cache": "Experts kept in VRAM: auto fills the card down to the VRAM reserve, a number fixes the count.",
     "basalt_conversation_cache_mib": "RAM for parked conversations, so a side request does not cost the main one its cache. Blank is 8,192.",
