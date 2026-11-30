@@ -400,11 +400,11 @@ def test_pack_arch_is_the_meta_sections_arch_and_none_for_anything_else(tmp_path
     assert eng.pack_arch(stub) == "qwen4exp"
 
 
-def test_an_inkling_pack_gets_no_int8_kv_and_may_run_past_262k(tmp_path):
+def test_an_inkling_pack_gets_no_kv_of_litetuis_own_and_may_run_past_262k(tmp_path):
     settings, (pack,) = _install(tmp_path, "Inkling-2-Mini-NVFP4-MX8")
     _pack_with_arch(pack, "inkling2")
     settings.basalt_max_context = 150000
-    assert "kv" not in eng.run_config(settings, pack, 8091)["models"][0]          # Basalt's own fp16: int8 stops this engine
+    assert "kv" not in eng.run_config(settings, pack, 8091)["models"][0]          # Basalt's own fp16 unless the setting chooses
     settings.basalt_max_context = 420000
     assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == 420000
     settings.basalt_max_context = 1048577
@@ -413,8 +413,10 @@ def test_an_inkling_pack_gets_no_int8_kv_and_may_run_past_262k(tmp_path):
     settings.basalt_max_context = 150000
     settings.basalt_kv = "fp16"
     assert eng.run_config(settings, pack, 8091)["models"][0]["kv"] == "fp16"
-    settings.basalt_kv = "int8"
-    with pytest.raises(BackendError, match="basalt_kv int8 is not an option for inkling2.*fp16 or fp8"):
+    settings.basalt_kv = "int8"                                                    # Basalt 0.5.7+ (#552)
+    assert eng.run_config(settings, pack, 8091)["models"][0]["kv"] == "int8"
+    settings.basalt_kv = "q4_0"
+    with pytest.raises(BackendError, match="basalt_kv q4_0 is not an option for inkling2.*fp16 or fp8 or int8"):
         eng.run_config(settings, pack, 8091)
 
 

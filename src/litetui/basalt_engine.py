@@ -56,11 +56,13 @@ BASALT_TRAINED_CONTEXT = 262144
 BASALT_DEFAULT_CONTEXT = 131072
 #: Where a model's own limits differ from the Flash-Next numbers above, by the architecture its
 #: pack names (the `arch` of the pack's `meta` section). Inkling 2 Mini trains to 1,048,576 tokens
-#: and its engine takes only `--kv fp16|fp8` (src/models/inkling2/adapter.cpp), so the `int8`
-#: LiteTUI picks for a long context on the other models would stop it at start.
+#: and its engine takes `--kv fp16|fp8|int8` (src/models/inkling2/adapter.cpp; int8 since Basalt
+#: 0.5.7, #552: an fp16 scale per 64 channels, 18 KiB a position against fp16's 32). LiteTUI sets no
+#: KV of its own for it (the `int8` it picks for a long context on the other models is theirs); the
+#: setting chooses.
 INKLING_ARCH = "inkling2"
 ARCH_TRAINED_CONTEXT = {INKLING_ARCH: 1048576}
-ARCH_KV_CHOICES = {INKLING_ARCH: ("fp16", "fp8")}
+ARCH_KV_CHOICES = {INKLING_ARCH: ("fp16", "fp8", "int8")}
 #: How Basalt carries a reasoning NUMBER for an architecture (T1398-B): its request parser takes a whole
 #: number 1-100 (serve/frontend.py `effort_kwargs`) and the dialect says what one unit is. Inkling 2:
 #: "a number from 1 to 100 is that many hundredths, at most 0.99" (serve/models/inkling2.py `effort_level`).
