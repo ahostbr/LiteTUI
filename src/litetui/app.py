@@ -3285,17 +3285,12 @@ class LiteTUI(App):
                               name, "child")
         return bool(answer)
 
-    async def _authorize_action(self, name, args, policy, *, profile=None, workspace=None, allow_prompt=True, stop_on_denial=True, hook_test=False):
-        """Shared policy and approval door for tools and hook processes."""
-        # T1085: FIRST, before evaluate, the floor, the relay and the modal. Only
-        # Owner's own seat may directly write a data root's jobs.json; ownership is
-        # not a profile cap or a spawner's to APPROVE (T1133 caps stay removed).
-        shell = tool_policy.proven_shell(name, policy)
-        if why := seat_authority.jobs_file_refusal(self, args, workspace or paths.ROOT, policy, shell=shell):
-            return tool_denied("profile", app=self, name=name, reason=why), False
-        if why := seat_authority.settings_file_refusal(self, args, workspace or paths.ROOT, policy, shell=shell):
-            return tool_denied("profile", app=self, name=name, reason=why), False
-        decision = tool_policy.evaluate(
+    def _policy_decision(self, name, args, policy, *, profile=None, workspace=None):
+        """tool_policy.evaluate for this seat: the one decision _authorize_action acts on.
+
+        Pure (no prompt, no side effect), so T1455-A's parallel batch can ask "would this run
+        without a prompt?" with exactly the inputs the real call will meet."""
+        return tool_policy.evaluate(
             # 🔴 THE FLOOR, NOT THE DEFAULT. If we cannot say what authority
             # this turn holds, the answer is the least authority -- never the
             # widest, and never a confirm profile that would prompt a room
@@ -3320,6 +3315,18 @@ class LiteTUI(App):
             trusted_interpreters=getattr(self.settings, "tool_trusted_interpreters", ()),
             seat_name=getattr(getattr(self, "seat", None), "name", None),
         )
+
+    async def _authorize_action(self, name, args, policy, *, profile=None, workspace=None, allow_prompt=True, stop_on_denial=True, hook_test=False):
+        """Shared policy and approval door for tools and hook processes."""
+        # T1085: FIRST, before evaluate, the floor, the relay and the modal. Only
+        # Owner's own seat may directly write a data root's jobs.json; ownership is
+        # not a profile cap or a spawner's to APPROVE (T1133 caps stay removed).
+        shell = tool_policy.proven_shell(name, policy)
+        if why := seat_authority.jobs_file_refusal(self, args, workspace or paths.ROOT, policy, shell=shell):
+            return tool_denied("profile", app=self, name=name, reason=why), False
+        if why := seat_authority.settings_file_refusal(self, args, workspace or paths.ROOT, policy, shell=shell):
+            return tool_denied("profile", app=self, name=name, reason=why), False
+        decision = self._policy_decision(name, args, policy, profile=profile, workspace=workspace)
         if decision.action == tool_policy.DENY:
             return tool_denied("profile", app=self, name=name, reason=decision.reason), False
         if decision.action == tool_policy.CONFIRM:
@@ -3690,6 +3697,14 @@ class LiteTUI(App):
             return {}
         from litetui import parallel_tools
         profile = getattr(self, "_active_tool_profile", None) or tool_policy.STRICT
+
+        def auto_allowed(name, args):
+            # T1455-A: a shell read joins the batch only when the real call would run without
+            # a prompt: the same decision _execute_tool's _authorize_action will act on.
+            policy = self.plugins.policy_for(name)
+            return (policy is not None and
+                    self._policy_decision(name, args, policy, profile=profile).action == tool_policy.ALLOW)
+
         parsed, flags = [], []
         for i, slot in calls:
             name = slot["name"]
@@ -3700,7 +3715,7 @@ class LiteTUI(App):
             parsed.append((i, name, args))
             flags.append(isinstance(args, dict) and parallel_tools.concurrent_safe(
                 name, args, self.plugins.policy_for(name), profile, paths.ROOT,
-                backgroundable=tasks_mod.backgroundable))
+                backgroundable=tasks_mod.backgroundable, auto_allowed=auto_allowed))
         n = parallel_tools.leading_batch(flags)
         if not n:
             return {}
