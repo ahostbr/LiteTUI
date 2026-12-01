@@ -1583,6 +1583,13 @@ class SettingsBody(Widget):
                             placeholder="30",
                         )
                         yield from self._switch_row(
+                            "parallel_tool_calls", "Parallel tool calls (trial)",
+                            "ON: the model is asked to batch independent read-only calls, "
+                            "and a round's leading read-only calls run at the same time. "
+                            "Results still land in call order. Writes, edits and shells "
+                            "always run one at a time. OFF: one call after another.",
+                        )
+                        yield from self._switch_row(
                             "enter_interrupts", "Enter interrupts mid-turn",
                             "OFF: Enter queues a mid-turn message; ctrl+shift+enter "
                             "interrupts. ON: the two swap — Enter interrupts, the chord "

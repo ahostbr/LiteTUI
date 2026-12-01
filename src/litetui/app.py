@@ -3679,6 +3679,39 @@ class LiteTUI(App):
         staged = self._maybe_stage_shot(name, args, result)
         return self._loop_warn(name, args, staged), True
 
+    async def _prerun_parallel_reads(self, calls) -> dict:
+        """T1455: run a round's leading read-only calls together; {index: (result, ok)}.
+
+        Empty unless settings.parallel_tool_calls is on and at least two leading calls qualify
+        (parallel_tools.concurrent_safe). Each call still goes through _execute_tool, the one
+        authorization door, so denials, hooks, the loop check and the egress scan are unchanged.
+        """
+        if not getattr(self.settings, "parallel_tool_calls", False) or self._stop_requested or len(calls) < 2:
+            return {}
+        from litetui import parallel_tools
+        profile = getattr(self, "_active_tool_profile", None) or tool_policy.STRICT
+        parsed, flags = [], []
+        for i, slot in calls:
+            name = slot["name"]
+            try:
+                args = json.loads(slot["arguments"] or "{}")
+            except Exception:
+                args = None
+            parsed.append((i, name, args))
+            flags.append(isinstance(args, dict) and parallel_tools.concurrent_safe(
+                name, args, self.plugins.policy_for(name), profile, paths.ROOT,
+                backgroundable=tasks_mod.backgroundable))
+        n = parallel_tools.leading_batch(flags)
+        if not n:
+            return {}
+        started = time.monotonic()
+        outcomes = await asyncio.gather(
+            *(self._execute_tool(name, args) for _, name, args in parsed[:n]), return_exceptions=True)
+        self._rpc_emit({"type": "parallel_tools", "calls": n,
+                        "seconds": round(time.monotonic() - started, 3)})
+        return {i: (out if isinstance(out, tuple) else (f"[error] {type(out).__name__}: {out}", False))
+                for (i, _, _), out in zip(parsed[:n], outcomes)}
+
     async def _observe_tool_outcome(self, name, args, aw, profile, captured):
         result, ok, cancelled = "", False, False
         try:
@@ -3943,6 +3976,9 @@ class LiteTUI(App):
         from litetui import seat_prompts
         launch = seat_prompts.launch_text(self)
         base = self._with_ordinary_instructions(self.plugins.compose_prompt(replace=replace))
+        if getattr(self.settings, "parallel_tool_calls", False) and getattr(self, "tools_enabled", False):
+            from litetui.parallel_tools import PROMPT_NOTE  # T1455
+            base += "\n\n" + PROMPT_NOTE
         return ((launch + "\n\n" if launch else "") + base
                 + "\n\nEnd each FINAL answer with <recap>two short lines: what you did and result, about 40 tokens</recap>. Do not put this tag in interim tool calls.")
 
@@ -10202,14 +10238,21 @@ class LiteTUI(App):
                 self.call_after_refresh(self._maybe_autocompact)
                 return  # plain answer — agent loop done
 
+            # T1455: with parallel_tool_calls on, the round's LEADING read-only calls start
+            # together; display, hygiene and feeding back below still go in call order.
+            prerun = await self._prerun_parallel_reads(sorted(tool_acc.items()))
             # Execute each tool call, display the result, feed it back.
             for i, slot in sorted(tool_acc.items()):
                 name = slot["name"]
                 args_json = slot["arguments"] or "{}"
                 tc_id = slot.get("id") or f"call_{i}"
                 msg = tool_msgs.get(i)
-                if self._stop_requested:
+                if self._stop_requested and i not in prerun:
                     result, ok = "[cancelled] not executed — turn stopped", False
+                elif i in prerun:
+                    result, ok = prerun[i]
+                    if ok and name not in {"self_compact", "tool_search"}:
+                        self.self_compaction.progress()
                 else:
                     try:
                         args = json.loads(args_json) if args_json else {}

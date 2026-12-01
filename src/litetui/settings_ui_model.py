@@ -205,6 +205,7 @@ FIELD_DESCRIPTIONS = {
     "tools_enabled": "Permit tools in this conversation; off leaves the agent in plain chat.",
     "tool_iterations": "Maximum tool-use rounds in a turn before the agent is stopped.",
     "tool_auto_background_s": "Seconds before an eligible running shell call moves to background; zero disables it.",
+    "parallel_tool_calls": "Trial: ask the model to batch read-only calls and run a round's leading read-only calls at the same time.",
     "enter_interrupts": "Make Enter interrupt a running reply instead of queuing your message.",
     "tool_policy_profile": "Host-enforced tool permissions for typed turns, inbox work, and scheduled jobs.",
     "tool_always_allow": "Tool:authority approvals that skip future prompts at that authority; use sparingly.",
@@ -473,7 +474,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "agent", "Agent loop", "agent-execution", "Execution limits",
         "How far a turn can run before it yields or moves work aside.",
-        ("tools_enabled", "tool_iterations", "tool_auto_background_s", "enter_interrupts"), scope="conversation", keywords=("tools", "iterations", "background", "interrupt", "turn"),
+        ("tools_enabled", "tool_iterations", "tool_auto_background_s", "parallel_tool_calls", "enter_interrupts"), scope="conversation", keywords=("tools", "iterations", "background", "parallel", "interrupt", "turn"),
     ),
     _section(
         "agent", "Agent loop", "agent-authority", "Authority & approvals",

@@ -520,6 +520,11 @@ class Settings:
     #: T517 — a FOREGROUND tool call still running after this many seconds is moved
     #: to a background task on its own (the result arrives later as a message). 0 = never.
     tool_auto_background_s: int = 30
+    #: T1455 (Ryan 2026-12-01: "test this with a flag on and off . get the results and decide if
+    #: its perm"). On: the prompt asks the model to batch independent read-only calls, and a
+    #: round's leading read-only calls run concurrently (results still land in call order).
+    #: Off (default until Ryan decides): one call after another, exactly as before.
+    parallel_tool_calls: bool = False
     #: T1049-B: seconds a locked seat waits for its SPAWNING agent to answer an
     #: [APPROVAL] inbox message before the turn stops and is logged (Marquee
     #: f4d49382: 600 s, no answer = deny). Read by approval_relay.timeout_s.
