@@ -10,6 +10,10 @@
           "type": "string",
           "description": "PowerShell to execute"
         },
+        "cwd": {
+          "type": "string",
+          "description": "Directory to run the command in (absolute, or relative to the current directory). Use this instead of starting the command with cd."
+        },
         "timeout": {
           "type": "integer",
           "description": "Seconds before it is killed"

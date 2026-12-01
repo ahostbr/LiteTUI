@@ -261,7 +261,8 @@ PS_WRAPPER = (
 )
 
 
-def _run_shell(argv, *, shell: bool, timeout: int, agent_id: str | None = None) -> str:
+def _run_shell(argv, *, shell: bool, timeout: int, agent_id: str | None = None,
+               cwd: str | None = None) -> str:
     """The shared body: spawn, stay cancellable, report honestly.
 
     bash and powershell differ ONLY in what gets spawned. Two copies of the
@@ -280,7 +281,7 @@ def _run_shell(argv, *, shell: bool, timeout: int, agent_id: str | None = None) 
             argv,
             shell=shell,
             stdin=subprocess.DEVNULL,
-            cwd=str(Path.cwd()),
+            cwd=str(_resolve_path(cwd)) if cwd else str(Path.cwd()),
             # T1418: the child's network goes through the loopback filtering proxy.
             # T1397-B: a Git bash also gets the environment its launcher would have set.
             env=bash_env(argv[0] if not shell else None,
@@ -334,6 +335,12 @@ def _timeout_arg(args: dict) -> int:
         return BASH_DEFAULT_TIMEOUT_S
 
 
+def _cwd_arg(args: dict) -> str | None:
+    """T1455-C: the folder to run in, so a model need not chain `cd ... &&` (None = the cwd)."""
+    cwd = args.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd.strip() else None
+
+
 def tool_powershell(args: dict, *, agent_id: str | None = None) -> str:
     command = (args.get("command") or "").strip()
     if not command:
@@ -347,6 +354,7 @@ def tool_powershell(args: dict, *, agent_id: str | None = None) -> str:
         shell=False,
         timeout=_timeout_arg(args),
         agent_id=agent_id,
+        cwd=_cwd_arg(args),
     )
 
 
@@ -366,8 +374,9 @@ def tool_bash(args: dict, *, agent_id: str | None = None) -> str:
     # unchanged. Without a bash this stays what it was: the string via cmd.exe.
     exe = bash_exe()
     if exe is not None:
-        return _run_shell([exe, "-c", command], shell=False, timeout=_timeout_arg(args), agent_id=agent_id)
-    return _run_shell(command, shell=True, timeout=_timeout_arg(args), agent_id=agent_id)
+        return _run_shell([exe, "-c", command], shell=False, timeout=_timeout_arg(args), agent_id=agent_id,
+                          cwd=_cwd_arg(args))
+    return _run_shell(command, shell=True, timeout=_timeout_arg(args), agent_id=agent_id, cwd=_cwd_arg(args))
 
 
 def read_file_or_image(app, args: dict) -> str:

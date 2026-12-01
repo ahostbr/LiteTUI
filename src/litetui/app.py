@@ -3610,6 +3610,18 @@ class LiteTUI(App):
                 args = {**args, "path": str(_resolve_path(args["path"]))}
             except (OSError, RuntimeError, ValueError) as exc:
                 return f"[error] write path cannot be resolved: {exc}", False
+        if name in ("bash", "powershell") and args.get("cwd") not in (None, ""):
+            # T1455-C: same binding for a shell's own cwd, so the policy (deny floor included)
+            # judges the folder the command will actually run in.
+            from litetui.plugins.core_tools import _resolve_path
+            raw_cwd = args["cwd"]
+            try:
+                where = _resolve_path(raw_cwd) if isinstance(raw_cwd, str) else None
+            except (OSError, RuntimeError, ValueError):
+                where = None
+            if where is None or not where.is_dir():
+                return f"[error] cwd is not an existing directory: {raw_cwd!r}", False
+            args = {**args, "cwd": str(where)}
         hook_profile = getattr(self, "_active_tool_profile", None) or tool_policy.STRICT
         authorize = getattr(self, "_authorize_action", partial(LiteTUI._authorize_action, self))
         refusal = await authorize(name, args, policy, profile=hook_profile)
@@ -3686,46 +3698,34 @@ class LiteTUI(App):
         staged = self._maybe_stage_shot(name, args, result)
         return self._loop_warn(name, args, staged), True
 
-    async def _prerun_parallel_reads(self, calls) -> dict:
-        """T1455: run a round's leading read-only calls together; {index: (result, ok)}.
+    def _parallel_background_plan(self, calls) -> set:
+        """T1455-C: the round's call indexes to start with background=true (empty when off).
 
-        Empty unless settings.parallel_tool_calls is on and at least two leading calls qualify
-        (parallel_tools.concurrent_safe). Each call still goes through _execute_tool, the one
-        authorization door, so denials, hooks, the loop check and the egress scan are unchanged.
-        """
-        if not getattr(self.settings, "parallel_tool_calls", False) or self._stop_requested or len(calls) < 2:
-            return {}
+        Only the decision lives here; each call still goes through _execute_tool, and a planned
+        one takes the existing T499 background path there (see parallel_tools)."""
+        if not getattr(self.settings, "parallel_tool_calls", False) or len(calls) < 2:
+            return set()
         from litetui import parallel_tools
-        profile = getattr(self, "_active_tool_profile", None) or tool_policy.STRICT
+        file_writes = {tool_policy.WORKSPACE_WRITE, tool_policy.EXTERNAL_WRITE,
+                       tool_policy.DESTRUCTIVE_IRREVERSIBLE}
 
-        def auto_allowed(name, args):
-            # T1455-A: a shell read joins the batch only when the real call would run without
-            # a prompt: the same decision _execute_tool's _authorize_action will act on.
+        def writes(name, args):
             policy = self.plugins.policy_for(name)
-            return (policy is not None and
-                    self._policy_decision(name, args, policy, profile=profile).action == tool_policy.ALLOW)
+            # No policy = unknown effects: treat as a write, which only keeps a shell foreground.
+            return policy is None or bool(set(policy.classify(args, paths.ROOT)) & file_writes)
 
-        parsed, flags = [], []
+        parsed = []
         for i, slot in calls:
-            name = slot["name"]
             try:
                 args = json.loads(slot["arguments"] or "{}")
             except Exception:
                 args = None
-            parsed.append((i, name, args))
-            flags.append(isinstance(args, dict) and parallel_tools.concurrent_safe(
-                name, args, self.plugins.policy_for(name), profile, paths.ROOT,
-                backgroundable=tasks_mod.backgroundable, auto_allowed=auto_allowed))
-        n = parallel_tools.leading_batch(flags)
-        if not n:
-            return {}
-        started = time.monotonic()
-        outcomes = await asyncio.gather(
-            *(self._execute_tool(name, args) for _, name, args in parsed[:n]), return_exceptions=True)
-        self._rpc_emit({"type": "parallel_tools", "calls": n,
-                        "seconds": round(time.monotonic() - started, 3)})
-        return {i: (out if isinstance(out, tuple) else (f"[error] {type(out).__name__}: {out}", False))
-                for (i, _, _), out in zip(parsed[:n], outcomes)}
+            parsed.append((i, slot["name"], args))
+        plan = parallel_tools.background_plan([(name, args) for _, name, args in parsed],
+                                              backgroundable=tasks_mod.backgroundable, writes=writes)
+        if plan:
+            self._rpc_emit({"type": "parallel_tools", "calls": len(calls), "backgrounded": len(plan)})
+        return {parsed[k][0] for k in plan}
 
     async def _observe_tool_outcome(self, name, args, aw, profile, captured):
         result, ok, cancelled = "", False, False
@@ -10253,21 +10253,17 @@ class LiteTUI(App):
                 self.call_after_refresh(self._maybe_autocompact)
                 return  # plain answer — agent loop done
 
-            # T1455: with parallel_tool_calls on, the round's LEADING read-only calls start
-            # together; display, hygiene and feeding back below still go in call order.
-            prerun = await self._prerun_parallel_reads(sorted(tool_acc.items()))
+            # T1455-C: with parallel_tool_calls on, all but the last of a round's shell calls
+            # start in the background (the existing T499 path), so they run side by side.
+            bg_plan = self._parallel_background_plan(sorted(tool_acc.items()))
             # Execute each tool call, display the result, feed it back.
             for i, slot in sorted(tool_acc.items()):
                 name = slot["name"]
                 args_json = slot["arguments"] or "{}"
                 tc_id = slot.get("id") or f"call_{i}"
                 msg = tool_msgs.get(i)
-                if self._stop_requested and i not in prerun:
+                if self._stop_requested:
                     result, ok = "[cancelled] not executed — turn stopped", False
-                elif i in prerun:
-                    result, ok = prerun[i]
-                    if ok and name not in {"self_compact", "tool_search"}:
-                        self.self_compaction.progress()
                 else:
                     try:
                         args = json.loads(args_json) if args_json else {}
@@ -10278,6 +10274,8 @@ class LiteTUI(App):
                             name, str(e), finish_reason=finish_reason, size=len(args_json),
                             completion_tokens=(request_usage or {}).get("completion_tokens")), False
                     else:
+                        if i in bg_plan:
+                            args["background"] = True  # T1455-C: _execute_tool's T499 path
                         result, ok = await self._execute_tool(name, args)
                         if ok and name not in {"self_compact", "tool_search"}:
                             self.self_compaction.progress()
