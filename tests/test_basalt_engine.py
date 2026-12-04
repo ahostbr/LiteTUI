@@ -432,6 +432,38 @@ def test_another_architecture_keeps_litetuis_int8_default_and_its_262k_ceiling(t
         eng.run_config(settings, pack, 8091)
 
 
+def _gguf_pack(path, arch, context=None):
+    """A `.basalt` file converted from GGUFs: no `arch` key, only the source's `gguf_kv`."""
+    import struct
+    kv = {"general.architecture": arch}
+    if context is not None:
+        kv[f"{arch}.context_length"] = context
+    body = json.dumps({"format": "basalt", "version": 2, "gguf_kv": kv, "tensors": {}}).encode()
+    head = struct.pack("<8sIIQ40s", b"BASALTMF", 2, 1, (64 << 10) + len(body), b"")
+    head += struct.pack("<64sQQ32s16s", b"meta", 64 << 10, len(body), b"", b"")
+    path.write_bytes(head.ljust(64 << 10, b"\0") + body)
+
+
+def test_a_gguf_converted_pack_takes_its_arch_and_trained_context_from_the_source_keys(tmp_path):
+    # Qwen4-35B-A3B (llama.cpp GGUF -> convert.py --gguf): arch qwen4exp like Flash-Next, but trained to 1M tokens
+    settings, (pack, fn) = _install(tmp_path, "Qwen4-35B-A3B-UD-Q4_K_M", "Qwen3.8-FN-GGUF")
+    _gguf_pack(pack, "qwen4exp", 1048576)
+    assert eng.pack_arch(pack) == "qwen4exp"
+    assert eng.pack_trained_context(pack) == 1048576
+    settings.basalt_max_context = 500000
+    run = eng.run_config(settings, pack, 8091)["models"][0]
+    assert run["max-context"] == 500000 and run["kv"] == "int8"
+    settings.basalt_max_context = 1048577
+    with pytest.raises(BackendError, match="past the model's trained 1048576"):
+        eng.run_config(settings, pack, 8091)
+    # a GGUF pack whose source names no context keeps the table's ceiling
+    _gguf_pack(fn, "qwen4exp")
+    assert eng.pack_arch(fn) == "qwen4exp" and eng.pack_trained_context(fn) is None
+    settings.basalt_max_context = 262145
+    with pytest.raises(BackendError, match="past the model's trained 262144"):
+        eng.run_config(settings, fn, 8091)
+
+
 def test_has_inkling_pack_looks_at_every_listed_pack(tmp_path):
     settings, (a, b) = _install(tmp_path, "a", "b")
     _pack_with_arch(a, "qwen4exp")

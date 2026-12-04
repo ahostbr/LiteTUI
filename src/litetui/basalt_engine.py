@@ -223,16 +223,18 @@ _ARCH_CACHE: dict = {}
 _META_LIMIT = 256 << 20
 
 
-def pack_arch(pack) -> str | None:
-    """The architecture a pack names (`arch` in its `meta` section), or None for a file that is
-    missing, unreadable, not a pack or names none. Cached per file version: `meta` lists every
-    tensor, so it is read once, and this only ever picks per-model limits."""
+def _pack_limits(pack) -> tuple[str | None, int | None]:
+    """(architecture, trained context) a pack's `meta` section states, (None, None) for a file that is
+    missing, unreadable or not a pack. The architecture is `arch`, else - a pack converted from GGUFs
+    (tools/convert/convert.py --gguf) carries the source's keys only - `gguf_kv["general.architecture"]`;
+    the trained context is `gguf_kv["<arch>.context_length"]` when the meta has it. Cached per file
+    version: `meta` lists every tensor, so it is read once, and this only ever picks per-model limits."""
     try:
         st = os.stat(pack)
         key = (str(pack), st.st_mtime_ns, st.st_size)
         if key in _ARCH_CACHE:
             return _ARCH_CACHE[key]
-        arch = None
+        arch, trained = None, None
         with open(pack, "rb") as fh:
             head = fh.read(_PACK_HEADER_BYTES)
             magic, _version, count, _size, _pad = _PACK_HEADER.unpack_from(head, 0)
@@ -241,13 +243,29 @@ def pack_arch(pack) -> str | None:
                     raw, off, size, _digest, _x = _PACK_ENTRY.unpack_from(head, _PACK_HEADER.size + i * _PACK_ENTRY.size)
                     if raw.rstrip(b"\0") == b"meta" and 0 < size <= _META_LIMIT:
                         fh.seek(off)
-                        found = json.loads(fh.read(size)).get("arch")
+                        meta = json.loads(fh.read(size))
+                        kv = meta.get("gguf_kv") if isinstance(meta.get("gguf_kv"), dict) else {}
+                        found = meta.get("arch") or kv.get("general.architecture")
                         arch = found if isinstance(found, str) else None
+                        ctx = kv.get(f"{arch}.context_length") if arch else None
+                        trained = ctx if type(ctx) is int and ctx > 0 else None
                         break
-        _ARCH_CACHE[key] = arch
-        return arch
+        _ARCH_CACHE[key] = (arch, trained)
+        return arch, trained
     except (OSError, struct.error, ValueError, AttributeError):
-        return None
+        return None, None
+
+
+def pack_arch(pack) -> str | None:
+    """The architecture a pack names (`arch` in its `meta` section, or its source GGUF's
+    `general.architecture`), or None for a file that is missing, unreadable, not a pack or names none."""
+    return _pack_limits(pack)[0]
+
+
+def pack_trained_context(pack) -> int | None:
+    """The context the pack's own metadata says the model was trained to (`<arch>.context_length`
+    from its source GGUF), or None when the pack does not say."""
+    return _pack_limits(pack)[1]
 
 
 #: The section a pack keeps its chat template in (the server serves this text: serve/server.py).
@@ -350,7 +368,9 @@ def run_config(settings, pack: Path, port: int) -> dict:
         raise BackendError(f"{exc}; nothing was started.") from exc
     context = context_for(settings)
     arch = pack_arch(pack)
-    trained = ARCH_TRAINED_CONTEXT.get(arch, BASALT_TRAINED_CONTEXT)
+    # the pack's own number first (Qwen4-35B-A3B and Flash-Next share the qwen4exp arch but train to
+    # 1,048,576 and 262,144 tokens), else the per-architecture table
+    trained = pack_trained_context(pack) or ARCH_TRAINED_CONTEXT.get(arch, BASALT_TRAINED_CONTEXT)
     if context > trained:
         raise BackendError(
             f"basalt_max_context {context} is past the model's trained {trained} tokens — "
