@@ -210,7 +210,10 @@ class OwnedEngineLifecycle(_VramGate):
             if self._starting:
                 raise BackendError(f"a {self.label} engine start is already in progress.")
             if self._owned is not None:
-                raise BackendError(f"an owned {self.label} engine is already tracked — /engine stop it before starting another.")
+                # Ryan, 2026-12-04, after Basalt's engine died under a live server: "make a slash engine
+                # restart cmd". It existed (T1311); this refusal sent him to two commands instead.
+                raise BackendError(f"an owned {self.label} engine is already tracked — /engine restart replaces it "
+                                   "(or /engine stop, then /engine start).")
             self._starting = True
             cancel = getattr(self, "_start_cancel", None)
             if cancel is None:

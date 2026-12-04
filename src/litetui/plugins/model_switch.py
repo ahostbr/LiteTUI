@@ -1841,16 +1841,18 @@ def _register(ctx) -> None:
     if gpu_gate.is_rtx_5090():
         ctx.command(
             ("/engine",), _cmd_engine,
-            palette="Local engine (NInfer, Strata)",
-            help="Start (NInfer: optionally with N lanes), stop or check the NInfer or Strata engine LiteTUI may own; lanes N sets NInfer's --max-concurrency.",
+            palette="Local engine (NInfer, Strata, Xolotl, Basalt)",
+            help="Start (NInfer: optionally with N lanes), stop, restart (stop then start, after a crash too) or check "
+                 "the NInfer, Strata, Xolotl or Basalt engine LiteTUI may own; lanes N sets NInfer's --max-concurrency.",
             group="backend",
             order=55,
         )
     else:
         ctx.command(
             ("/engine",), _cmd_engine,
-            palette="Strata engine",
-            help="Start, stop or check the Strata engine LiteTUI may own.",
+            palette="Local engine (Strata, Xolotl, Basalt)",
+            help="Start, stop, restart (stop then start, after a crash too) or check the Strata, Xolotl or Basalt "
+                 "engine LiteTUI may own.",
             group="backend",
             order=55,
         )
