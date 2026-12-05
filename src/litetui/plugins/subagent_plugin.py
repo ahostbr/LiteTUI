@@ -279,14 +279,36 @@ def _cmd_subagent_global(app, name, arg):
     _cmd_route(app, arg, global_default=True)
 
 
+_SCOPES = (('this', 'This conversation only  · overrides the global route'),
+           ('global', 'All instances  · the global route'))
+
+
+def _cmd_subagent(app, name, arg):
+    """/subagent [this|global] [route]: one door for both scopes (Ryan, 2026-12-04, audit page, subagent =
+    "one"). Without a scope word it asks which scope first; /subagent-set and /subagent-global still go
+    straight to their scope."""
+    words = arg.split(None, 1)
+    scope = words[0].lower() if words else ''
+    rest = words[1] if len(words) > 1 else ''
+    if scope in ('global', 'all'):
+        _cmd_route(app, rest, global_default=True)
+        return
+    if scope in ('this', 'conversation', 'convo'):
+        _cmd_route(app, rest)
+        return
+    pick(app, 'Subagent route for…', list(_SCOPES),
+         lambda chosen: chosen and _cmd_route(app, arg, global_default=chosen == 'global'))
+
+
 def _register(ctx) -> None:
     ctx.tool(SPEC, _make_runner(ctx.app), policy=NETWORK_READ_POLICY)
-    ctx.command(('/subagent-set',), _cmd_subagent_set,
-                palette='Conversation subagent override', group='model', order=25,
-                help='This conversation only: [backend] model overrides global; default follows parent; inherit uses global.')
-    ctx.command(('/subagent-global',), _cmd_subagent_global,
-                palette='Global subagent route', group='model', order=26,
-                help='All instances: backend model selects route; default follows each parent.')
+    ctx.command(('/subagent',), _cmd_subagent,
+                palette='Subagent route', group='model', order=25,
+                help='Which backend/model subagents use: this conversation, or all instances. '
+                     '/subagent this|global [backend] model.')
+    # The old names stay typeable and go straight to their scope; one palette row is /subagent's.
+    ctx.command(('/subagent-set',), _cmd_subagent_set)
+    ctx.command(('/subagent-global',), _cmd_subagent_global)
 
 
 PLUGIN = PluginManifest(id="subagent", register=_register)

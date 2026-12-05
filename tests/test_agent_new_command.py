@@ -50,15 +50,14 @@ def test_the_child_drops_the_agent_shell_marker_only_for_a_hand_launched_seat(se
         assert harness.AGENT_SHELL_MARKER not in app._relaunch_env
 
 
-def test_slash_new_with_a_name_is_the_same_command_and_plain_new_is_not(seat):
-    named = _app(seat)
+def test_only_agent_new_makes_an_agent_and_plain_new_starts_a_conversation(seat):
+    """Ryan, 2026-12-04 (audit page, new_agent = "agent_only"): /new never takes a name."""
+    named = _app(seat, conversation=SimpleNamespace(clear=lambda: (_ for _ in ()).throw(RuntimeError('plain path'))))
+    said = []
+    named.system_message = said.append
     convo._cmd_new(named, '/new', 'Scout')
-    assert named._relaunch_argv[4] == 'Scout'
-    for typed in ('/clear', '/reset'):      # only /new takes a name
-        other = _app(seat, conversation=SimpleNamespace(clear=lambda: (_ for _ in ()).throw(RuntimeError('plain path'))))
-        with pytest.raises(RuntimeError, match='plain path'):
-            convo._cmd_new(other, typed, 'Scout')
-        assert not hasattr(other, '_relaunch_argv')
+    assert not hasattr(named, '_relaunch_argv'), "/new NAME must not make an agent"
+    assert said == ["/new takes no name. /agent-new Scout makes that agent; /new alone starts a new conversation."]
     plain = _app(seat, conversation=SimpleNamespace(clear=lambda: (_ for _ in ()).throw(RuntimeError('plain path'))))
     with pytest.raises(RuntimeError, match='plain path'):
         convo._cmd_new(plain, '/new', '   ')
@@ -211,7 +210,7 @@ def test_the_relaunch_arguments_are_accepted_by_the_cli_and_create_the_agent(sea
 # Root cause: the relaunch ran `python -m litetui ...`, and the package has no __main__, so the child
 # exited at once ("No module named litetui.__main__"). Every test above stubbed the child away.
 
-@pytest.mark.parametrize('typed', ['/new', '/agent-new'])
+@pytest.mark.parametrize('typed', ['/agent-new'])      # only /agent-new makes agents (Ryan 2026-12-04)
 def test_the_relaunch_command_line_starts_a_real_litetui_process(seat, typed):
     """Run the exact interpreter and module the command builds; only the tail is swapped for --version."""
     import subprocess
@@ -224,7 +223,7 @@ def test_the_relaunch_command_line_starts_a_real_litetui_process(seat, typed):
     assert done.stdout.startswith('litetui '), (done.stdout, done.stderr)
 
 
-@pytest.mark.parametrize('typed', ['/new Scout', '/agent-new Scout'])
+@pytest.mark.parametrize('typed', ['/agent-new Scout'])
 def test_a_failure_inside_the_command_is_said_in_the_app_and_the_app_stays_up(seat, monkeypatch, typed):
     from litetui import agent_store
 

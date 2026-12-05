@@ -123,17 +123,18 @@ async def main():
         chk("🔴 the CONVERSATION is untouched — this is the whole point",
             len(a.conversation) == before_msgs)
 
-    print("\n=== /clear (the OTHER one) really does reset the conversation ===")
+    print("\n=== /new (the OTHER one) really does reset the conversation ===")
     a = make_app()
     async with a.run_test() as pilot:
         a._append({"role": "user", "content": "gone"})
         await pilot.pause()
         had = len(a.conversation)
-        a._handle_command("/clear")
+        a._handle_command("/new")
         await pilot.pause()
-        # The discriminating pair: if /clear-screen and /clear did the same
-        # thing, the test above would pass for the wrong reason.
-        chk("/clear DOES drop the conversation (so the two differ)",
+        # The discriminating pair: if /clear-screen and /new did the same
+        # thing, the test above would pass for the wrong reason. (/clear clears
+        # the screen since Ryan's 2026-12-04 audit answer.)
+        chk("/new DOES drop the conversation (so the two differ)",
             len(a.conversation) != had or had == 0)
 
     print("\n=== the app boots with settings applied, not defaults-in-code ===")

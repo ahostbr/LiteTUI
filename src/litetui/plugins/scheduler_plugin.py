@@ -10,6 +10,7 @@ from functools import partial
 
 from litetui import cron as cron_mod
 from litetui import tool_schemas
+from litetui.picker import pick
 from litetui.plugins import PluginManifest
 from litetui.plugins.scheduler_ui import (
     CalendarBody,
@@ -22,8 +23,50 @@ from litetui.side_panel import present_dialog
 from litetui.tool_policy import SELF_STORE, ToolPolicy
 
 
+#: Bare /cron's picker: every scheduler door in one place (Ryan, 2026-12-04, audit page, scheduler = "one").
+CRON_ACTIONS = (
+    ("list", "Scheduled jobs  · each one and when it fires next"),
+    ("new", "New job…"),
+    ("calendar", "Calendar  · the month view"),
+    ("run", "Run a job now…"),
+    ("toggle", "Turn a job on or off…"),
+)
+
+
 def _cmd_cron(app, name: str, arg: str) -> None:
-    app.cron.command(arg)
+    """/cron <verb> runs the verb as before (list | add | rm | on | off | run). Bare /cron used to list; it now
+    opens one picker over the whole scheduler (list, new job, calendar, run, on/off), so the scheduler has one
+    door instead of four (/cron, /job, /calendar and a palette row). /job and /calendar still open their own
+    dialogs. A headless child keeps the plain list: there is no one to pick."""
+    if arg.strip() or getattr(app, "_rpc", False):
+        app.cron.command(arg)
+        return
+    pick(app, "Scheduler", list(CRON_ACTIONS), partial(_cron_action, app))
+
+
+def _cron_action(app, choice: str | None) -> None:
+    if choice == "list":
+        app.cron.command("list")
+    elif choice == "new":
+        _palette_new_job(app)
+    elif choice == "calendar":
+        _cmd_calendar(app, "/calendar", "")
+    elif choice in ("run", "toggle"):
+        jobs = list(getattr(app, "jobs", None) or [])
+        if not jobs:
+            app.system_message("No scheduled jobs yet. /cron → New job, or /cron add <schedule> <prompt>.")
+            return
+        rows = [(j.id, f"{j.id}  {'ON ' if j.enabled else 'OFF'}  {j.schedule}  {j.label or j.prompt[:50]}")
+                for j in jobs]
+        by_id = {j.id: j for j in jobs}
+
+        def _do(job_id: str | None) -> None:
+            if not job_id or job_id not in by_id:
+                return
+            verb = "run" if choice == "run" else ("off" if by_id[job_id].enabled else "on")
+            app.cron.command(f"{verb} {job_id}")
+
+        pick(app, "Run which job now?" if choice == "run" else "Turn which job on or off?", rows, _do)
 
 
 def _cmd_calendar(app, name: str, arg: str) -> None:
@@ -52,31 +95,17 @@ def _register(ctx) -> None:
     ctx.tool(tool_schemas.load("schedule_self"),
              lambda args: json.dumps(app.call_from_thread(app.cron.schedule_self, args)),
              policy=ToolPolicy(frozenset({SELF_STORE}), "Request an owner-approved self schedule"))
-    ctx.command(("/cron",), _cmd_cron)
+    # Ryan, 2026-12-04 (audit page, scheduler = "one"): one door, /cron, with one palette row. /job and
+    # /calendar (/cal) still open their own dialogs when typed; they have no palette rows of their own.
     ctx.command(
-        ("/calendar", "/cal"), _cmd_calendar,
-        palette="Calendar",
-        help="A month view of everything scheduled.",
-        group="automation",
-        order=30,
-    )
-    # the user's call: the rows that had no command get one. This was the last
-    # palette_row left standing without a way to reach it from the keyboard.
-    ctx.command(
-        ("/job",), lambda a, name, arg: _palette_new_job(a),
-        palette="New scheduled job",
-        help="Set something up to run on a timer.",
-        group="automation",
-        order=20,
-    )
-    ctx.palette_row(
-        "Scheduled jobs",
-        "Things set to run on a timer, and when they fire next.",
-        lambda: app._handle_command("/cron list"),
+        ("/cron",), _cmd_cron,
+        palette="Scheduler",
+        help="Scheduled jobs: list, new job, calendar, run, on/off. /cron add|list|rm|on|off|run typed.",
         group="automation",
         order=10,
-        tag="/cron list",
     )
+    ctx.command(("/calendar", "/cal"), _cmd_calendar)
+    ctx.command(("/job",), lambda a, name, arg: _palette_new_job(a))
 
 
 def _activate(app) -> None:

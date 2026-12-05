@@ -24,6 +24,8 @@ from litetui import app as m
 from textual.widgets import Select
 from textual.widgets._header import HeaderIcon
 from litetui.plugins.scheduler_ui import CalendarScreen, DayScreen, JobScreen
+from litetui.plugins import scheduler_plugin
+from litetui.picker import PickerScreen
 from litetui.widgets import ContextFooter
 from textual.command import CommandPalette
 from litetui import paths
@@ -80,7 +82,7 @@ def test_the_palette_covers_the_features_it_was_missing():
         async with a.run_test(size=(190, 48)):
             titles = {t for t, _h, _r in _table(a)}
             missing = {
-                "Calendar", "New scheduled job", "Scheduled jobs", "Settings",
+                "Scheduler", "Settings",
                 "Switch model", "New conversation", "Conversations",
                 "Compact conversation", "Skills", "Mark the screen",
                 "Tools", "Help",
@@ -118,22 +120,25 @@ def test_the_palette_is_a_complete_derivation_of_the_registry():
     _run(body())
 
 
-def test_running_scheduled_jobs_row_reaches_the_cron_list(tmp_path, monkeypatch):
-    """The one escape hatch whose embedded command string ("/cron list")
-    nothing else exercises — a dead token here is now the ONLY way a palette
-    row can rot, so it is run for real."""
+def test_the_scheduler_row_opens_one_picker_whose_list_reaches_cron(tmp_path, monkeypatch):
+    """Ryan, 2026-12-04 (audit page, scheduler = "one"): the scheduler's four doors (/cron, /job, /calendar
+    and the "Scheduled jobs" row) are one row, "Scheduler", opening /cron's picker. Its first row, the list,
+    is run for real through the keyboard."""
     monkeypatch.setattr(paths, "ROOT", tmp_path)
     async def body():
         a = make_app()
         async with a.run_test(size=(190, 48)) as pilot:
             msgs = []
             a._system = lambda t: msgs.append(t)
-            row = [r for t, _h, r in _table(a) if t == "Scheduled jobs"]
-            assert row, "Scheduled jobs row missing"
+            row = [r for t, _h, r in _table(a) if t == "Scheduler"]
+            assert row, "Scheduler row missing"
             row[0]()
             await pilot.pause()
+            assert isinstance(a.screen, PickerScreen), type(a.screen).__name__
+            await pilot.press("enter")
+            await pilot.pause()
             assert msgs and "job" in msgs[-1].lower(), (
-                f"the /cron list embedded in the row did not reach cron: {msgs}"
+                f"the picker's list did not reach cron: {msgs}"
             )
     _run(body())
 
@@ -147,10 +152,10 @@ def test_search_finds_the_calendar_and_scores_it():
         a = make_app()
         async with a.run_test(size=(190, 48)):
             provider = m.LiteTUICommands(a.screen)
-            hits = [h async for h in provider.search("calend")]
-            assert hits, "searching 'calend' found nothing"
+            hits = [h async for h in provider.search("sched")]
+            assert hits, "searching 'sched' found nothing"
             texts = [str(h.match_display) for h in hits]
-            assert any("Calendar" in t for t in texts)
+            assert any("Scheduler" in t for t in texts)
     _run(body())
 
 
@@ -220,8 +225,12 @@ def test_running_the_calendar_row_opens_the_calendar():
     async def body():
         a = make_app()
         async with a.run_test(size=(190, 48)) as pilot:
-            run = next(r for t, _h, r in _table(a) if t == "Calendar")
+            run = next(r for t, _h, r in _table(a) if t == "Scheduler")
             run()
+            await pilot.pause()
+            assert isinstance(a.screen, PickerScreen)
+            a.pop_screen()
+            scheduler_plugin._cron_action(a, "calendar")
             await pilot.pause()
             assert isinstance(a.screen, CalendarScreen)
     _run(body())
@@ -231,8 +240,7 @@ def test_running_new_scheduled_job_opens_the_builder_on_daily(tmp_path):
     async def body():
         a = make_app()
         async with a.run_test(size=(190, 48)) as pilot:
-            run = next(r for t, _h, r in _table(a) if t == "New scheduled job")
-            run()
+            scheduler_plugin._cron_action(a, "new")     # the Scheduler picker's "New job…"
             await pilot.pause()
             ed = a.screen
             assert isinstance(ed, JobScreen)
@@ -284,13 +292,13 @@ def test_the_real_palette_reaches_our_rows():
         async with a.run_test(size=(190, 48)) as pilot:
             await pilot.click(HeaderIcon)
             await pilot.pause()
-            for ch in "calendar":
+            for ch in "scheduler":
                 await pilot.press(ch)
             await pilot.pause()
             await pilot.press("down", "enter")
             await pilot.pause()
             await pilot.pause()
-            assert isinstance(a.screen, CalendarScreen), (
+            assert isinstance(a.screen, PickerScreen), (
                 f"the palette flow ended on {type(a.screen).__name__}"
             )
     _run(body())

@@ -67,11 +67,24 @@ def test_slash_cron_reaches_the_handler():
     # it would go INERT, binding a name nothing looks up while the real handler
     # ran underneath.
     a.cron.command = lambda arg: seen.append(arg)
-    a._handle_command("/cron")
-    assert seen == [""]
+    # Bare /cron opens the Scheduler picker (Ryan, 2026-12-04, audit page, scheduler = "one"); its "list"
+    # row is the old bare /cron. Typed verbs reach cron as before.
+    from litetui.plugins import scheduler_plugin
+    picked = []
+    orig = scheduler_plugin.pick
+    scheduler_plugin.pick = lambda app, title, rows, cb, **k: picked.append((title, [v for v, _l in rows], cb))
+    try:
+        a._handle_command("/cron")
+    finally:
+        scheduler_plugin.pick = orig
+    (title, values, cb), = picked
+    assert title == "Scheduler" and values == ["list", "new", "calendar", "run", "toggle"]
+    assert seen == []
+    cb("list")
+    assert seen == ["list"]
 
     a._handle_command("/cron list")
-    assert seen == ["", "list"]
+    assert seen == ["list", "list"]
 
 
 def test_cron_appears_in_help():

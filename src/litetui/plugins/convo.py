@@ -39,7 +39,7 @@ def _convo_meta_bits(path, msgs) -> tuple[str, int, str]:
 
 
 def _cmd_agent_new(app, _name: str, arg: str) -> None:
-    """/agent-new NAME (and /new NAME). Any failure is said in the chat: an exception that escaped a command
+    """/agent-new NAME. Any failure is said in the chat: an exception that escaped a command
     handler ended the whole app, which the user saw as a silent drop back to the shell."""
     try:
         _create_agent_and_relaunch(app, arg)
@@ -150,8 +150,11 @@ def _switch_window_to(app, agent_name: str, conversation_id: str | None) -> None
 
 
 def _cmd_new(app, name: str, arg: str) -> None:
-    if name == "/new" and arg.strip():
-        _cmd_agent_new(app, name, arg)   # /new NAME makes that agent; plain /new stays a fresh conversation
+    if arg.strip():
+        # Ryan, 2026-12-04 (audit page, new_agent = "agent_only"): only /agent-new makes agents. A word after
+        # /new used to make one; now it does nothing and says which command does.
+        app.system_message(f"/new takes no name. /agent-new {arg.strip()} makes that agent; "
+                           "/new alone starts a new conversation.")
         return
     app.conversation.clear()
     app._new_convo()  # a fresh file — never reuse the old one
@@ -368,8 +371,10 @@ def _register(ctx) -> None:
         group="convo",
         order=45,
     )
+    # Ryan, 2026-12-04 (audit page, clear_name = "screen"): "remove /reset only /new start a new convo".
+    # /clear now clears the screen (misc.py, with /clear-screen and /cls).
     ctx.command(
-        ("/new", "/clear", "/reset"), _cmd_new,
+        ("/new",), _cmd_new,
         palette="New conversation",
         help="Start fresh. This chat is saved first.",
         group="convo",
@@ -382,7 +387,13 @@ def _register(ctx) -> None:
         group="convo",
         order=11,
     )
-    ctx.command(("/system",), _cmd_system)
+    ctx.command(
+        ("/system",), _cmd_system,
+        palette="System prompt",
+        help="/system <text> replaces this conversation's system prompt.",
+        group="convo",
+        order=50,
+    )
     ctx.command(
         ("/compact",), _cmd_compact,
         palette="Compact conversation",
@@ -397,7 +408,13 @@ def _register(ctx) -> None:
         group="convo",
         order=20,
     )
-    ctx.command(("/resume",), _cmd_resume)
+    ctx.command(
+        ("/resume",), _cmd_resume,
+        palette="Resume conversation",
+        help="Pick an earlier chat, or /resume N or /resume <id> to jump straight in.",
+        group="convo",
+        order=21,
+    )
     ctx.command(
         ("/rename",), _cmd_rename,
         palette="Rename conversation",

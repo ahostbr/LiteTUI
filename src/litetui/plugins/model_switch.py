@@ -178,8 +178,23 @@ def _record_engine_pick(app, model: str) -> None:
     _refresh_header(app)
 
 
-def _pick_ninfer_artifact(app) -> None:
+def _typed_row(app, rows, typed: str | None, label: str) -> str | None:
+    """The row whose model name is `typed` (case-insensitive), or None. A name that matches no row is
+    said, and the picker opens instead (the /load rule: a typo shows the choice, it does not fail)."""
+    if not typed:
+        return None
+    for value, _shown in rows:
+        if Path(value).stem.removeprefix("strata-").lower() == typed.strip().lower():
+            return value
+    app.system_message(f"No {label} model named {typed.strip()!r} — pick one:")
+    return None
+
+
+def _pick_ninfer_artifact(app, then=None, typed: str | None = None) -> None:
     """`/model` on NInfer: choose the FILE the next engine will serve.
+
+    `then` runs after the choice is saved (`/load` passes the engine start); `typed` skips the picker
+    for a name that matches one artifact.
 
     ⬜ THE MODEL IS THE ARTIFACT HERE, and that is not a wording difference. One
     artifact per process, chosen before the engine starts, so there is no server
@@ -220,16 +235,27 @@ def _pick_ninfer_artifact(app) -> None:
         _record_engine_pick(app, Path(choice).stem)
         at = f" at {tokens:,} tokens of context" if tokens else ""
         app.system_message(
-            f"NInfer artifact set to {Path(choice).stem}{at} — /engine start to serve it."
+            f"NInfer artifact set to {Path(choice).stem}{at} — "
+            + ("loading it now." if then is not None else "/engine start to serve it.")
         )
+        if then is not None:
+            then()
 
-    pick(app, "Select a NInfer artifact (served on the next /engine start)",
+    match = _typed_row(app, rows, typed, "NInfer")
+    if match is not None:
+        _picked(match)
+        return
+    pick(app, "Select a NInfer artifact (" + ("loaded when picked)" if then is not None
+                                              else "served on the next /engine start)"),
          rows, _picked,
          current=str(getattr(app.settings, "ninfer_artifact", "") or ""))
 
 
-def _pick_server_config(app) -> None:
+def _pick_server_config(app, then=None, typed: str | None = None) -> None:
     """`/model` on Strata or Xolotl: choose the prepared model the next engine will serve.
+
+    `then` runs after the choice is saved (`/load` passes the engine start); `typed` skips the picker
+    for a name that matches one model.
 
     The same door as `_pick_ninfer_artifact`, for the same reason: one model per process,
     chosen before the server starts. Here the choice is a `strata-<model>.json` in the
@@ -276,13 +302,22 @@ def _pick_server_config(app) -> None:
         _record_engine_pick(app, model)
         at = f" at {tokens:,} tokens of context" if tokens else ""
         app.system_message(
-            f"{label} model set to {model}{at} — /engine start to serve it."
+            f"{label} model set to {model}{at} — "
+            + ("loading it now." if then is not None else "/engine start to serve it.")
         )
         if callable(getattr(app.backend, "effort_scale", None)) and hasattr(app, "_discover_effort_scale"):
             # T1430: the chosen pack's own template, before any server runs (/think shows its numbers now).
             app._discover_effort_scale(fresh=True)
+        if then is not None:
+            then()
 
-    pick(app, f"Select a {label} model (served on the next /engine start)", rows, _picked, current=chosen)
+    match = _typed_row(app, rows, typed, label)
+    if match is not None:
+        _picked(match)
+        return
+    pick(app, f"Select a {label} model (" + ("loaded when picked)" if then is not None
+                                            else "served on the next /engine start)"),
+         rows, _picked, current=chosen)
 
 
 def _choose_model(app, target: str) -> None:
@@ -357,7 +392,28 @@ def _cmd_reconnect(app, name: str, arg: str) -> None:
 
 # ── /backend ─────────────────────────────────────────────────────────────────
 
-def _switch_backend(app, choice: str, *, make_default: bool = False) -> None:
+def _then_pick_model(app, worker=None) -> None:
+    """After /backend, that backend's model picker (Ryan, 2026-12-04, audit page: "after doing /backend and
+    selecting the backend it should show the models and let me set the model automatically still allowing
+    /model on its own to override"). It is /model's own door, opened once the reconnect has listed the models;
+    /model alone is unchanged. Not for a headless child: there is no one to pick."""
+    import asyncio
+
+    if getattr(app, "_rpc", False):
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return                              # no UI loop running: nothing can show a picker
+
+    async def _go() -> None:
+        await await_reconnect(worker)
+        _cmd_model(app, "/model", "")
+
+    app.run_worker(_go(), exclusive=False, name="backend-then-model")
+
+
+def _switch_backend(app, choice: str, *, make_default: bool = False, then_pick: bool = False) -> None:
     if getattr(app, "_chat_running", lambda: False)():
         app.system_message("Finish or stop the current turn before switching backends.")
         return
@@ -365,6 +421,8 @@ def _switch_backend(app, choice: str, *, make_default: bool = False) -> None:
         if make_default:
             settings_runtime.save_selection_defaults(backend=choice, backend_chosen=True)
         app.system_message(f"Already on {choice}")
+        if then_pick:
+            _then_pick_model(app)
         return
     # The SEQUENCE moved to `App.apply_backend_change` so /settings could reach
     # it too — saving a changed `backend` used to write settings.json and stop
@@ -372,9 +430,11 @@ def _switch_backend(app, choice: str, *, make_default: bool = False) -> None:
     # live here and be called from app.py: app.py may not import a plugin
     # module, which `test_app_never_imports_a_plugin_module` enforces.
     # The guards above stay here, where the user typed the command.
-    app.apply_backend_change(choice)
+    worker = app.apply_backend_change(choice)
     if make_default and app.backend.name == choice:
         settings_runtime.save_selection_defaults(backend=choice, backend_chosen=True)
+    if then_pick and app.backend.name == choice:
+        _then_pick_model(app, worker)
 
 
 def _ninfer_mark(app) -> str:
@@ -752,7 +812,7 @@ def _cmd_backend(app, name: str, arg: str) -> None:
         return
     choice = choices[0] if choices else ""
     if choice in llm_backend.BACKEND_NAMES or choice in model_transport.OAUTH_PROVIDERS:
-        _switch_backend(app, choice, make_default=make_default)
+        _switch_backend(app, choice, make_default=make_default, then_pick=True)
         return
     if choice:
         app.system_message(f"Unknown backend {choice!r} — {', '.join(llm_backend.BACKEND_NAMES)}")
@@ -761,7 +821,7 @@ def _cmd_backend(app, name: str, arg: str) -> None:
 
     def _picked(choice: str | None) -> None:
         if choice:
-            _switch_backend(app, choice, make_default=make_default)
+            _switch_backend(app, choice, make_default=make_default, then_pick=True)
 
     title = "Select the default engine" if make_default else "Select the engine for this conversation"
     pick(app, title, rows, _picked, current=app.backend.name)
@@ -947,21 +1007,17 @@ def _cmd_load(app, name: str, arg: str) -> None:
     if getattr(app.backend, "remote", False):
         app.system_message("Remote models need no loading. Select one with /model.")
         return
-    if getattr(app.backend, "name", "") == "ninfer":
-        # ⬜ A REFUSAL, NOT A RE-WORDING (T860). `/load` asks a server to bring a
-        # model into memory; NInfer serves ONE artifact per process, fixed
-        # before it starts, and has no `/models/load` at all. Re-phrasing the
-        # error would still imply the verb exists here.
-        app.system_message(
-            "NInfer serves one artifact per process — there is nothing to load. "
-            "/model picks the artifact, /engine start serves it."
-        )
-        return
-    if getattr(app.backend, "name", "") in ("strata", "xolotl", "basalt"):
-        app.system_message(
-            f"{app.backend.label} serves one model per process — there is nothing to load. "
-            "/model picks the model, /engine start serves it."
-        )
+    if getattr(app.backend, "name", "") in llm_backend.ENGINE_BACKENDS:
+        # An engine serves ONE model per process, fixed before it starts, so there is no server-side load (T860).
+        # Ryan, 2026-12-04 (audit page, load_unload = "map"): /load on an engine is the start with the chosen
+        # model: pick it (or name it), its context, then the engine starts, or restarts onto it.
+        if getattr(app, "_rpc", False):
+            # A model load needs a person at the keyboard (the autostart rule); a headless child keeps the old words.
+            app.system_message(f"{app.backend.label} serves one model per process — /model picks it, "
+                               "/engine start serves it.")
+            return
+        picker = _pick_ninfer_artifact if app.backend.name == "ninfer" else _pick_server_config
+        picker(app, then=lambda: _restart(app, app.backend), typed=arg.strip() or None)
         return
 
     typed = arg.strip()
@@ -1021,6 +1077,11 @@ def _cmd_load(app, name: str, arg: str) -> None:
 def _cmd_unload(app, name: str, arg: str) -> None:
     if getattr(app.backend, "remote", False):
         app.system_message("Remote models do not occupy local model memory.")
+        return
+    if getattr(app.backend, "name", "") in llm_backend.ENGINE_BACKENDS:
+        # Ryan, 2026-12-04 (audit page, load_unload = "map"): on an engine, freeing the model IS stopping
+        # the process that holds it.
+        _cmd_engine(app, "/engine", "stop")
         return
     target = arg.strip() or app.model_id
     if not target:
