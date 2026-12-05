@@ -200,6 +200,45 @@ def extra_settings(settings) -> dict:
     return value
 
 
+#: One model's own settings: `<pack>.launch.json` beside the pack (ninfer's T0839 name), holding Basalt keys for
+#: that model's entry only, e.g. {"version": 1, "settings": {"drafter": "mtp"}}. Ryan 2026-11-21: the per-model
+#: file is "the model's default settings". Every other knob here is one setting for every pack; this is how one
+#: model differs (Ektome's NVFP4 pack carries a DFlash 2 drafter that runs slower than its MTP on a 5090).
+MODEL_DEFAULTS_VERSION = 1
+
+
+def model_defaults_path(pack: Path) -> Path:
+    return Path(pack).with_name(Path(pack).name + ".launch.json")
+
+
+def model_defaults(pack) -> dict:
+    """The pack's own Basalt settings, {} when it has no `.launch.json`. A file that exists is obeyed or refused,
+    never skipped (as ninfer_engine.read_model_defaults): starting without it would run a different engine than
+    the file describes."""
+    sidecar = model_defaults_path(pack)
+    if not sidecar.is_file():
+        return {}
+
+    def bad(why: str) -> BackendError:
+        return BackendError(f"the model defaults file {sidecar} is unusable: {why} — fix or delete it; nothing was started.")
+
+    try:
+        body = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise bad(f"cannot read it as JSON ({exc})") from exc
+    if not isinstance(body, dict):
+        raise bad("the top level is not an object")
+    if body.get("version") != MODEL_DEFAULTS_VERSION:
+        raise bad(f"version is {body.get('version')!r}, this build reads {MODEL_DEFAULTS_VERSION}")
+    values = body.get("settings", {})
+    if not isinstance(values, dict) or not all(isinstance(k, str) for k in values):
+        raise bad('`settings` must be an object of Basalt settings, such as {"drafter": "mtp"}')
+    owned = [k for k in values if k in _OWNED_KEYS]
+    if owned:
+        raise bad(f"{', '.join(owned)} is set by /model, not here")
+    return values
+
+
 def pack_sections(pack) -> list[str]:
     """The section names a `.basalt` file lists in its header (Basalt's tools/model_file.py: a
     64-byte header, then one 128-byte entry per section, all inside the first 64 KiB). Empty for
@@ -404,6 +443,8 @@ def run_config(settings, pack: Path, port: int) -> dict:
     vision = effective_vision(settings, pack)
     if vision:
         model["vision"] = vision
+    # the pack's own settings over LiteTUI's computed ones; the free-text field, the user's last word, over both
+    model.update(model_defaults(pack))
     model.update(extra_settings(settings))
     return {"version": 2, "models": [model],
             "server": {"host": "127.0.0.1", "port": port, "image-remote-only": True}}

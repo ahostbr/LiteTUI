@@ -161,6 +161,35 @@ def test_every_load_option_lands_under_basalts_own_key(tmp_path):
     assert eng.run_config(settings, pack, 8091)["models"][0]["expert-cache"] == "auto"
 
 
+def test_a_packs_launch_json_sets_that_model_only_and_the_free_text_field_still_wins(tmp_path):
+    """Ektome's pack runs its MTP drafter (`<pack>.launch.json`); the stock pack beside it is untouched."""
+    settings, (ektome, stock) = _install(tmp_path, "Ektome-Qwen4-35B-A3B-NVFP4", "Qwen4-35B-A3B-NVFP4")
+    eng.model_defaults_path(ektome).write_text('{"version": 1, "settings": {"drafter": "mtp", "kv": "fp16"}}',
+                                               encoding="utf-8")
+    assert eng.model_defaults_path(ektome).name == "Ektome-Qwen4-35B-A3B-NVFP4.basalt.launch.json"
+    entry = eng.run_config(settings, ektome, 8091)["models"][0]
+    assert entry["drafter"] == "mtp" and entry["kv"] == "fp16"            # over LiteTUI's computed int8
+    assert "drafter" not in eng.run_config(settings, stock, 8091)["models"][0]
+    settings.basalt_extra_settings = '{"drafter": "dflash2"}'
+    assert eng.run_config(settings, ektome, 8091)["models"][0]["drafter"] == "dflash2"
+    assert eng.list_packs(settings) == sorted([ektome, stock])             # the sidecar is not a model
+
+
+@pytest.mark.parametrize("body,words", [
+    ("{not json", "cannot read it as JSON"),
+    ('["drafter"]', "the top level is not an object"),
+    ('{"settings": {"drafter": "mtp"}}', "version is None"),
+    ('{"version": 1, "settings": ["drafter"]}', "must be an object of Basalt settings"),
+    ('{"version": 1, "settings": {"model": "other.basalt"}}', "model is set by /model"),
+])
+def test_a_launch_json_that_cannot_be_obeyed_refuses_the_start(tmp_path, body, words):
+    settings, (pack,) = _install(tmp_path, "m")
+    eng.model_defaults_path(pack).write_text(body, encoding="utf-8")
+    with pytest.raises(BackendError, match=words) as exc:
+        eng.run_config(settings, pack, 8091)
+    assert "nothing was started" in str(exc.value)
+
+
 def _write_pack(path, sections):
     """A file with a real `.basalt` header (Basalt's tools/model_file.py layout) and no payload."""
     import struct
