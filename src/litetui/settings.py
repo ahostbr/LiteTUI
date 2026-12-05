@@ -348,6 +348,11 @@ class Settings:
     user_name: str = ""
     #: The one-time name question was answered, including deliberately blank.
     user_name_asked: bool = False
+    #: Ryan 2026-12-04: "add a prefered language setting, that asks the model to output in said language if it can
+    #: to its system prompt for all thinking and output responses ... leave all GUI english". A set language adds
+    #: one system-prompt line asking for reasoning and answers in it (English included: that is the line that
+    #: stops a model drifting into another language). Blank adds nothing. Asked once on a brand-new install.
+    preferred_language: str = ""
     #: The first-boot picker ran (it shows once, and only when BOTH engines
     #: are detected). Esc leaves this False so the question returns.
     backend_chosen: bool = False

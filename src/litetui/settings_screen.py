@@ -1786,6 +1786,12 @@ class SettingsBody(Widget):
                             placeholder="optional",
                         )
                         yield from self._text_row(
+                            "preferred_language", "Model language",
+                            "The model is asked to write its thinking and its answers in this language "
+                            "when it can. LiteTUI itself stays in English. Blank = no language line.",
+                            placeholder="e.g. English",
+                        )
+                        yield from self._text_row(
                             "seat_name", "Fleet seat name",
                             "The name this seat asks the LiteHarness registry for, "
                             "and what the footer and `discover` show. Blank = LiteTUI.",

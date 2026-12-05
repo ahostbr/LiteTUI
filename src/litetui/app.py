@@ -2233,6 +2233,44 @@ class LiteTUI(App):
         except (AttributeError, OSError):
             return False
 
+    def _brand_new_install(self) -> bool:
+        """Never run on this machine: the first-run name question was never answered (the machine-wide
+        `user_name_asked`), and no language is set yet. The test suite sets LITETUI_TEST_USER_NAME_ASKED."""
+        return not (self.settings.user_name_asked or getattr(self.settings, "preferred_language", "")
+                    or os.environ.get("LITETUI_TEST_USER_NAME_ASKED"))
+
+    def _first_run_language(self) -> None:
+        """Ryan 2026-12-04: "on first load of a brand new litetui instance thats never run on that machine it must
+        ask the lang". Asked in the same place, and only where, the first-run name is asked (a plain human
+        terminal). A first run that cannot ask (--rpc, a hosted or spawned seat) does not block: English for this
+        session only, said in the transcript, nothing saved, so a person's first run still asks."""
+        if not self._brand_new_install():
+            return
+        if not self._should_ask_user_name():
+            self._language_fallback = "English"
+            self._system("Model language: English for this session (a first run with no one to ask). "
+                         "Set it in /settings → Model language.")
+            return
+        from litetui.language_dialog import LanguageScreen
+
+        def _save_language(language: str | None) -> None:
+            self.settings.preferred_language = language or "English"
+            try:
+                settings_runtime.persist_or_raise(self, self.settings)
+            except OSError:
+                self._system("could not save the model language; it holds for this session only")
+            self._refresh_language_line()
+            if getattr(self, '_unchosen_picker_pending', False):
+                self.call_after_refresh(self._offer_unchosen_model)
+
+        self.push_screen(LanguageScreen(), _save_language)
+
+    def _refresh_language_line(self) -> None:
+        """Rebuild message 0 so a language chosen now reaches the next request, the way the tools toggle does."""
+        if self.conversation and self.conversation[0].get("role") == "system":
+            self.conversation[0] = self._host_prompt_message()
+            self._edit(0, "model language set")  # one message, as the tools toggle does
+
     def on_mount(self) -> None:
         self.set_class(not self.settings.footer_show_key_hints, "hide-key-hints")
         self.call_after_refresh(self._apply_compact_profile)
@@ -2279,6 +2317,8 @@ class LiteTUI(App):
         # Plugin activate() hooks — the side-effecting half of the lifecycle,
         # run where the monitors it will absorb have always started.
         plugins_mod.activate_plugins(self, self.plugins, self._plugin_manifests)
+        # Pushed before the name question so it shows second (the name dialog is on top).
+        self._first_run_language()
         if self._should_ask_user_name():
             from litetui.user_name_dialog import UserNameScreen
 
@@ -4003,6 +4043,13 @@ class LiteTUI(App):
         if getattr(self.settings, "parallel_tool_calls", False) and getattr(self, "tools_enabled", False):
             from litetui.parallel_tools import PROMPT_NOTE  # T1455
             base += "\n\n" + PROMPT_NOTE
+        from litetui.language_dialog import language_line
+        # Ryan 2026-12-04: the preferred language goes in the system prompt for all thinking and answers. A first
+        # run with no one to ask uses English for that session only (`_language_fallback`, never saved).
+        lang = language_line(getattr(self.settings, "preferred_language", "")
+                             or getattr(self, "_language_fallback", ""))
+        if lang:
+            base += "\n\n" + lang
         return ((launch + "\n\n" if launch else "") + base
                 + "\n\nEnd each FINAL answer with <recap>two short lines: what you did and result, about 40 tokens</recap>. Do not put this tag in interim tool calls.")
 
@@ -11651,6 +11698,8 @@ class LiteTUI(App):
 
         # Apply the ones with immediate effect.
         self.tools_enabled = new.tools_enabled
+        if getattr(new, "preferred_language", "") != getattr(old, "preferred_language", ""):
+            self._refresh_language_line()       # the next request carries the new language line
         if new.thinking_level != old.thinking_level:
             self.thinking_level = new.thinking_level
             self._reasoning_ignored_warned = False  # re-arm: it is per-config

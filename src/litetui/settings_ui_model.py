@@ -231,6 +231,7 @@ FIELD_DESCRIPTIONS = {
     "clear_screen_after_compact": "Clear replaced transcript messages so the screen matches the model's context.",
     "compact_keep_recent": "Number of recent messages kept verbatim alongside the summary.",
     "user_name": "Name included in the assistant's system prompt; blank omits it.",
+    "preferred_language": "Language the model is asked to think and answer in; blank adds no line. The app stays in English.",
     "seat_name": "Name this seat asks the fleet registry to show in the footer and discover list.",
     "skills_enabled": "Offer indexed skills to the agent and load their full bodies only on request.",
     "skill_roots": "Additional folders scanned for skill indexes after the built-in library.",
@@ -520,7 +521,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "capabilities", "Capabilities", "cap-identity", "Fleet identity",
         "The name the harness registry sees.",
-        ("user_name", "seat_name"), scope="defaults", keywords=("user", "name", "fleet", "seat", "identity", "registry"),
+        ("user_name", "preferred_language", "seat_name"), scope="defaults", keywords=("user", "name", "fleet", "seat", "identity", "registry", "language"),
     ),
     _section(
         "capabilities", "Capabilities", "cap-skills", "Skills",
