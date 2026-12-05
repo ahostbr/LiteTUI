@@ -18,6 +18,27 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-05
+
+Engines get one-word load and unload, a Basalt pack can carry its own settings, a round that ends after thinking is continued, and a preferred model language. Parallel tool calls arrive behind a flag that is off by default. Nothing here has been checked end to end by the maintainer.
+
+### Added
+- **A Basalt pack's own settings.** A `<pack>.launch.json` beside a pack (`{"version": 1, "settings": {...}}`) sets that one model's Basalt options, for example `{"drafter": "mtp"}`, over LiteTUI's computed values; `basalt_extra_settings` still has the last word. A file that exists is used or refused with "nothing was started", never skipped.
+- **`/load` and `/unload` drive an engine** (Basalt, Strata, Xolotl, NInfer). `/load` opens the engine's model picker or takes a name, asks the context like `/model`, saves the choice and starts or restarts the engine onto it. `/unload` stops the engine. `/model` alone still only chooses.
+- **`/backend` then shows that backend's models**, so a backend and its model are picked in one go; `/model` on its own still overrides.
+- **A preferred model language.** Settings > Model language adds one line to the system prompt asking the model to think and answer in that language if it can. A brand-new install asks for it once. The interface stays in English.
+- **Parallel tool calls, behind `parallel_tool_calls` (off by default).** With it on, the model is asked to batch independent reads, a round's leading read-only calls run together, provably read-only shell commands (`cat`, `ls`, `rg`, `git status|log|diff|show`, ...) can join them, and a round's shells run side by side through the existing background tasks. Every call still goes through the same authorization, hooks and egress scan.
+
+### Changed
+- **A round that stops after its thinking, with no answer and no tool call, is sent a continue** (at most twice), with a line in the transcript saying so. A round cut by the output limit while thinking is asked to carry on.
+- **Inkling 2 runs an int8 KV cache by default** when the Basalt KV setting is blank, at any context. fp16 and fp8 stay selectable; other models are unchanged.
+- **The slash-command audit:** `/clear` clears the screen and keeps the conversation; `/new` is the only command that starts a new conversation and takes no name (`/agent-new NAME` makes an agent); `/reset` is gone. One `/cron` opens the scheduler; `/keys` opens `/help` with the keys first; one `/subagent` asks its scope. Old names stay typeable.
+
+### Fixed
+- **The header shows an engine backend's `/model` pick at once**, with the engine's state, instead of naming the old model until the new one has fully loaded.
+- **`/engine start` with a Basalt server already tracked** now points at `/engine restart`, and `/help` names restart and every engine `/engine` drives.
+- **A GGUF-converted Basalt pack reads its architecture and trained context from its source keys**, so a 1M-context Qwen4 pack is no longer capped at 262,144 tokens.
+
 ## [0.33.0] - 2026-11-28
 
 Inkling's fine thinking numbers wherever a level is picked, no extra model call for card titles, and a bash tool that starts Git's real `bash.exe`. Nothing here has been checked end to end by the maintainer.
