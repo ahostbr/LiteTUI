@@ -164,6 +164,20 @@ def _ninfer_artifact_rows(app) -> list[tuple[str, str]]:
     return rows
 
 
+def _record_engine_pick(app, model: str) -> None:
+    """An engine backend's /model pick shows at once (Ryan, 2026-12-04: *"i want the header to change right
+    away"*): the header names it with the engine's state (`App._header_model_label`), and an owned seat
+    publishes it as its chosen model, so the registry stops naming the old one. Nothing loads: /model still
+    only chooses (T1311, "Send auto-starts", not "Pick = serve"); `model_id` stays the model the engine
+    SERVES until the next start connects, so the autostart and send checks read what is really there."""
+    app._engine_pick = (getattr(app.backend, "name", ""), model)
+    _retire_cli_model(app, model)           # the next connect selects it once the engine serves it
+    remember = getattr(app, "_remember_for_this_convo", None)
+    if remember is not None and getattr(app, "_agent_session", None) is not None:
+        remember("model", model)
+    _refresh_header(app)
+
+
 def _pick_ninfer_artifact(app) -> None:
     """`/model` on NInfer: choose the FILE the next engine will serve.
 
@@ -203,6 +217,7 @@ def _pick_ninfer_artifact(app) -> None:
             result = getattr(app, '_settings_save_result', None)
             if result is not None and any(not p.saved for p in result.persistence):
                 return
+        _record_engine_pick(app, Path(choice).stem)
         at = f" at {tokens:,} tokens of context" if tokens else ""
         app.system_message(
             f"NInfer artifact set to {Path(choice).stem}{at} — /engine start to serve it."
@@ -258,6 +273,7 @@ def _pick_server_config(app) -> None:
             result = getattr(app, '_settings_save_result', None)
             if result is not None and any(not p.saved for p in result.persistence):
                 return
+        _record_engine_pick(app, model)
         at = f" at {tokens:,} tokens of context" if tokens else ""
         app.system_message(
             f"{label} model set to {model}{at} — /engine start to serve it."
@@ -577,16 +593,30 @@ async def _start_then_reconnect(app, backend) -> bool:
         app.call_from_thread(app.system_message,
                              f"{getattr(backend, 'label', 'engine')}: {engine_words.plain_progress(line)}")
 
+    # The header says "loading" for the whole start, then the connect names what the engine serves.
+    app._engine_loading = True
+    _refresh_header(app)
     try:
-        msg = await backend.start_engine(notice=_starting, progress=_progress)
-    except llm_backend.BackendError as e:
-        engine_autostart.remember_failure(app, e)      # T1338: a repeat of this exact start is declined
-        app.system_message(str(e))
-        return False
-    engine_autostart.forget_failure(app)
-    app.system_message(msg)
-    await await_reconnect(app.connect())
-    return True
+        try:
+            msg = await backend.start_engine(notice=_starting, progress=_progress)
+        except llm_backend.BackendError as e:
+            engine_autostart.remember_failure(app, e)      # T1338: a repeat of this exact start is declined
+            app.system_message(str(e))
+            return False
+        engine_autostart.forget_failure(app)
+        app.system_message(msg)
+        await await_reconnect(app.connect())
+        app._engine_pick = None             # the engine now serves the chosen settings; model_id names it
+        return True
+    finally:
+        app._engine_loading = False
+        _refresh_header(app)
+
+
+def _refresh_header(app) -> None:
+    update = getattr(app, "update_header", None)
+    if update is not None:
+        update()
 
 
 async def _stop_and_say(app, target) -> str:

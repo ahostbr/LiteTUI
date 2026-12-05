@@ -4883,12 +4883,45 @@ class LiteTUI(App):
         # Each backend now carries its own `label`; anything without one reads
         # its own name rather than somebody else's.
         engine = getattr(self.backend, "label", None) or self.backend.name
-        parts = [p for p in (engine, self.model_id, mode, think, cwd) if p]
+        parts = [p for p in (engine, self._header_model_label(), mode, think, cwd) if p]
         self.sub_title = " \u00b7 ".join(parts)
         # The footer carries the thinking level too, and it only refreshed on a
         # context update -- so /think changed the header instantly and left the
         # footer lying until the next completion came back.
         self._refresh_ctx_label()
+
+    def _header_model_label(self) -> str:
+        """The model part of the header.
+
+        On an engine backend (Basalt, Strata, Xolotl, NInfer: one model per process, chosen with /model
+        before /engine start) `model_id` is the model the server SERVES, and /model only chose the next
+        one, so the header kept naming the old model through the pick and the whole load. Ryan,
+        2026-12-04: *"the header doesnt agree untill the model fully loads ... i want the header to change
+        right away"*. Here it names the CHOSEN model the moment /model picks it, with the engine's state
+        beside it, so a chosen-but-not-loaded model is never shown as the one answering.
+        """
+        model = self.model_id
+        name = getattr(self.backend, "name", "")
+        if name not in llm_backend.ENGINE_BACKENDS:
+            return model
+        pick = getattr(self, "_engine_pick", None)
+        chosen = pick[1] if pick and pick[0] == name else None
+        if not chosen and getattr(self, "_agent_session", None) is not None:
+            try:
+                chosen = self._agent_session.authority.model
+            except (AttributeError, ValueError, OSError):
+                chosen = None
+        row = (getattr(self, "model_rows", None) or {}).get(model) if model else None
+        served = model if row is not None and getattr(row, "loaded", True) else ""
+        if getattr(self, "_engine_loading", False):
+            return f"{chosen or model or 'model'} (loading)"
+        # An engine that lists the model without its weights in is up but not ready (Strata's rule).
+        up = "not loaded" if row is not None else "not started"
+        if chosen and chosen != served:
+            return f"{chosen} (not loaded; {served} serving)" if served else f"{chosen} ({up})"
+        if served:
+            return f"{served} (ready)"
+        return f"{model} ({up})" if model else ""
 
     # ARRIVAL ALIAS (PLAN §2b). One implementation under two names, so this
     # commit is green STANDING ALONE: app.py's own private call sites keep
@@ -9125,7 +9158,7 @@ class LiteTUI(App):
                 # Compaction requests carry compact_thinking_level, never the chat
                 # override, so a chat effort that cannot be sent must not stop it.
                 if self.model_id != authority.model:
-                    raise llm_backend.BackendError('Selected model disagrees with owned agent authority')
+                    raise llm_backend.BackendError(LiteTUI._model_disagrees_words(self, authority.model))
                 return
             if authority.backend == 'claude':
                 from litetui.claude_turn import effort_for
@@ -9147,7 +9180,19 @@ class LiteTUI(App):
             if actual_wire != expected_wire:
                 raise llm_backend.BackendError('Effective request effort disagrees with owned agent authority')
             if self.model_id != authority.model:
-                raise llm_backend.BackendError('Selected model disagrees with owned agent authority')
+                raise llm_backend.BackendError(LiteTUI._model_disagrees_words(self, authority.model))
+
+    def _model_disagrees_words(self, chosen) -> str:
+        """Why a send is refused when the model it would reach is not the agent's chosen one.
+
+        On an engine backend this is the ordinary state between a /model pick and the load: /model
+        chose (and published) the next model while the engine still serves the old one. Say that and
+        the command that loads it; the request still never goes to a model that is not the chosen one.
+        """
+        if getattr(getattr(self, "backend", None), "name", "") in llm_backend.ENGINE_BACKENDS and getattr(self, "model_id", ""):
+            return (f"{chosen} is chosen but not loaded: the engine still serves {self.model_id}. "
+                    f"/engine restart loads {chosen}.")
+        return 'Selected model disagrees with owned agent authority'
 
     async def _spawned_worker_refusal(self, model, timeout: float | None = None) -> str | None:
         """T0408-I: why a worker THIS launch spawned must not send a request naming
