@@ -292,8 +292,30 @@ def test_start_goes_through_the_shared_lifecycle_and_the_strata_launcher(monkeyp
     monkeypatch.setattr(strata_engine, "start", lambda settings, healthy, notice=None, **_: owned)
     assert asyncio.run(backend.start_engine()) == f"started Strata pid 7 at {server['host']} (flash)"
     assert not backend.attached and "LiteTUI-owned" in backend.engine_status()
-    with pytest.raises(BackendError, match="already tracked"):
+    with pytest.raises(BackendError, match="already tracked") as refused:
         asyncio.run(backend.start_engine())
+    # Ryan 2026-12-04 ("make a slash engine restart cmd"): the refusal names the one command that replaces it
+    assert "/engine restart" in str(refused.value)
+
+
+def test_engine_help_names_restart_and_every_engine(monkeypatch):
+    from litetui import gpu_gate
+    from litetui.plugins import model_switch
+
+    for is_5090 in (True, False):
+        seen = {}
+
+        class Ctx:
+            def command(self, names, fn, **kw):
+                seen[names[0]] = kw
+
+            def __getattr__(self, _name):
+                return lambda *a, **k: None
+
+        monkeypatch.setattr(gpu_gate, "is_rtx_5090", lambda v=is_5090: v)
+        model_switch._register(Ctx())
+        help_text = seen["/engine"]["help"]
+        assert "restart" in help_text and "Basalt" in help_text and "Xolotl" in help_text, help_text
 
 
 def test_thinking_levels_are_the_servers_and_stale_ones_fold_onto_them():
