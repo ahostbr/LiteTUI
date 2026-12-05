@@ -196,13 +196,18 @@ def test_a_backend_whose_hint_raises_does_not_break_the_command():
 # ── /load refuses rather than re-words ───────────────────────────────────────
 
 
-def test_load_refuses_on_ninfer_and_says_why():
-    """⬜ `/load` asks a server to bring a model into memory. NInfer has no
-    `/models/load` at all, so a re-worded error would still imply the verb
-    exists here."""
+def test_load_on_ninfer_picks_the_artifact_then_starts_the_engine(artifacts, monkeypatch):
+    """NInfer has no `/models/load` (one artifact per process), so /load used to refuse. Ryan, 2026-12-04
+    (audit page, load_unload = "map"): /load on an engine is the start with the chosen model: pick the
+    artifact, then the engine starts on it (or restarts onto it)."""
+    made = artifacts("swift15.ninfer", "edge0.ninfer")
+    starts = []
+    monkeypatch.setattr(model_switch, "_restart", lambda app, backend: starts.append(backend.name))
     app = _App()
     model_switch._cmd_load(app, "load", "")
-    assert app.picked == []
-    joined = " ".join(app.said)
-    assert "one artifact per process" in joined
-    assert "/model" in joined and "/engine start" in joined
+    (title, rows, on_pick, _current), = app.picked
+    assert title == "Select a NInfer artifact (loaded when picked)"
+    on_pick(str(made[0]))
+    assert app.settings.ninfer_artifact == str(made[0])
+    assert starts == ["ninfer"]
+    assert app.said[-1].endswith("— loading it now.")

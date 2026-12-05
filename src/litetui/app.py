@@ -7528,8 +7528,9 @@ class LiteTUI(App):
         except Exception:  # noqa: BLE001 — a spill must never break a submit
             return None
 
-    def apply_backend_change(self, choice: str) -> None:
-        """Move this app onto another engine. THE one place that does it.
+    def apply_backend_change(self, choice: str):
+        """Move this app onto another engine. THE one place that does it. Returns the reconnect worker
+        (None when refused), so /backend can wait for the model list before showing it.
 
         🔴 IT LIVES HERE BECAUSE app.py MAY NOT IMPORT A PLUGIN. The first cut
         of the settings fix called `plugins.model_switch._switch_backend`
@@ -7552,7 +7553,7 @@ class LiteTUI(App):
                 # T893: typed by hand (/backend ninfer) or saved from /settings on
                 # the wrong box. Refuse BEFORE the save, with the reason.
                 self.system_message(gpu_gate.why_not())
-                return
+                return None
         from dataclasses import replace
         s = replace(self.settings, backend=choice)
         # Switching this seat is not choosing startup defaults. backend_chosen
@@ -7581,7 +7582,7 @@ class LiteTUI(App):
         self.system_message(f"Backend → {choice}; reconnecting…")
         if getattr(self, '_agent_session', None) is not None and self._agent_session.authority.model is None:
             self.system_message(_no_model_words(choice))
-        self.connect()
+        return self.connect()
 
     def _assistant_bubble(self) -> AssistantMessage:
         log = self.query_one("#chat-log")
