@@ -112,16 +112,51 @@ class HelpScreen(ModalScreen[None]):
         self.dismiss(None)
 
 
+_KEYS = (
+    "Esc     stop the current turn (asks first; Esc again = force)\n"
+    "Ctrl+T  toggle agent tools (bash, read, write, web_fetch)\n"
+    "drag    select text  |  Ctrl+Shift+C  copy the selection\n"
+    "Shift+drag  select with the TERMINAL instead (system clipboard) —\n"
+    "        the app captures the mouse, so a plain drag never reaches it\n"
+)
+
+
+def _live_keys(app) -> str:
+    """The keys bound right now (what the old /keys panel listed), read from Textual, so the list cannot go
+    stale. Empty when the app cannot say (a test double)."""
+    try:
+        active = app.active_bindings
+    except Exception:  # noqa: BLE001 - a help screen never fails on its own extras
+        return ""
+    show = getattr(app, "get_key_display", None)
+    rows = {}
+    for key, ab in active.items():
+        b = ab.binding
+        if not b.description:
+            continue
+        shown = show(b) if callable(show) else (b.key_display or key)
+        rows.setdefault(b.description, shown)
+    if not rows:
+        return ""
+    return "Bound right now:\n" + "".join(f"  {k:<14}{d}\n" for d, k in sorted(rows.items(), key=lambda r: r[1].lower()))
+
+
 def _cmd_help(app, name: str, arg: str) -> None:
-    # Scrollable dialog with a Close button; the text is unchanged. Both
-    # factories are built from ONE string here rather than passed twice --
-    # `picker.pick`'s reason: two factories built at two places are two chances
-    # for the sidebar and the modal to show different help.
+    # Scrollable dialog with a Close button. Both factories are built from ONE
+    # string here rather than passed twice -- `picker.pick`'s reason: two
+    # factories built at two places are two chances for the sidebar and the
+    # modal to show different help.
+    #
+    # /keys opens this same dialog at the keys (Ryan, 2026-12-04, audit page,
+    # help_keys = "merge"); it used to toggle Textual's separate key panel.
+    keys = _KEYS + _live_keys(app)
+    keys_first = name == "/keys" or arg.strip().lower() == "keys"
     text = (
         "/settings        open the settings panel (every knob, scrollable)\n"
         "/skills [name]   list discovered skills, or show one as the model sees it\n"
-        "/new /clear      start a new conversation (new file on disk)\n"
-        "/clear-screen    clear the DISPLAY only — conversation untouched\n"
+        "/new             start a new conversation (new file on disk)\n"
+        "/agent-new NAME  make an agent (its own folder) and switch to it\n"
+        "/clear /cls      clear the DISPLAY only — conversation untouched\n"
         "/system <text>   set the system prompt\n"
         "/model [n]       show or switch model\n"
         "/think [level]   thinking level: "
@@ -139,11 +174,8 @@ def _cmd_help(app, name: str, arg: str) -> None:
         "/convos          list saved conversations\n"
         "/resume <n|id>   load a saved conversation (id = uuid prefix)\n"
         "/reconnect       reconnect   |   /quit  exit\n"
-        "Esc     stop the current turn (asks first; Esc again = force)\n"
-        "Ctrl+T  toggle agent tools (bash, read, write, web_fetch)\n"
-        "drag    select text  |  Ctrl+Shift+C  copy the selection\n"
-        "Shift+drag  select with the TERMINAL instead (system clipboard) —\n"
-        "        the app captures the mouse, so a plain drag never reaches it\n"
+        "/keys            this help, opened at the keys\n"
+        + ("" if keys_first else keys) +
         "store: .agents/<Name>/ holds memory.md, soul.md, handoff.md and memories/\n"
         "       conversations/<uuid>/ holds convo.jsonl and conversation settings\n"
         "       .convos/<uuid>/ is a read-only legacy archive\n"
@@ -156,6 +188,8 @@ def _cmd_help(app, name: str, arg: str) -> None:
         text = text.replace(
             "store: .agents/<Name>/ holds memory.md, soul.md, handoff.md and memories/\n",
             f"store: {owner_dir} holds SOUL.md, NOW.md, DOMAIN.md (owner mode)\n")
+    if keys_first:
+        text = "Keys\n" + keys + "\nCommands\n" + text
     present_dialog(app, partial(HelpBody, text), partial(HelpScreen, text))
 
 
@@ -166,6 +200,13 @@ def _register(ctx) -> None:
         help="Commands and keyboard shortcuts.",
         group="app",
         order=20,
+    )
+    ctx.command(
+        ("/keys",), _cmd_help,
+        palette="Keys",
+        help="Which keys do what right now (the help, opened at the keys).",
+        group="app",
+        order=30,
     )
 
 

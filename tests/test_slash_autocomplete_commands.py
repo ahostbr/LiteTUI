@@ -188,8 +188,8 @@ async def test_skills_are_still_offered_and_still_complete(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_aliases_collapse_to_the_primary_token(tmp_path: Path):
-    """`/model` and `/models` are ONE CommandEntry reached by two keys; `/new`
-    `/clear` `/reset` are one reached by three. The registry is keyed by every
+    """`/model` and `/models` are ONE CommandEntry reached by two keys; `/clear`
+    `/clear-screen` `/clearscreen` `/cls` are one reached by four. The registry is keyed by every
     alias, so the naive read shows the same command several times."""
     a = make_app(tmp_path)
     async with a.run_test(size=(100, 30)) as pilot:
@@ -205,7 +205,7 @@ async def test_aliases_collapse_to_the_primary_token(tmp_path: Path):
     assert model_rows.count("model") == 1, f"duplicated: {model_rows}"
 
     # Across the WHOLE list, no alias may appear beside its primary.
-    for alias, primary in (("clear", "new"), ("reset", "new"),
+    for alias, primary in (("clear-screen", "clear"), ("cls", "clear"),
                            ("config", "settings"), ("exit", "quit"),
                            ("cal", "calendar"), ("skill", "skills")):
         assert primary in every, f"{primary} missing from the full list"

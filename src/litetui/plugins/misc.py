@@ -17,7 +17,7 @@ from litetui.plugins import PluginManifest
 
 
 def _cmd_clear_screen(app, name: str, arg: str) -> None:
-    # The DISPLAY only. /clear resets the conversation; this does not.
+    # The DISPLAY only (/clear, /cls). /new starts a new conversation; this does not.
     app._clear_screen(
         note="Screen cleared. The conversation is unchanged - the model "
              "still has everything it had a moment ago."
@@ -371,23 +371,6 @@ def _cmd_plan(app, name: str, arg: str) -> None:
     app.action_toggle_plan_mode()
 
 
-def _cmd_keys(app, name: str, arg: str) -> None:
-    """/keys TOGGLES the help panel.
-
-    Textual 8.1.0 ships `action_show_help_panel` and `action_hide_help_panel`
-    and NO toggle, and the show verb is idempotent by design -- it queries for a
-    HelpPanel and mounts one only on NoMatches. So calling it twice opened the
-    panel once and then did nothing, which is what the user saw. The toggle has to
-    be ours; there is nothing upstream to delegate to.
-    """
-    from textual.widgets import HelpPanel
-
-    if app.screen.query(HelpPanel):
-        app.action_hide_help_panel()
-    else:
-        app.action_show_help_panel()
-
-
 def _cmd_test_sidebar(app, name: str, arg: str) -> None:
     """/test-sidebar opens the T075 demo dialog THROUGH THE CURRENT SETTING.
 
@@ -436,7 +419,8 @@ def _cmd_screenshot(app, name: str, arg: str) -> None:
 def _register(ctx) -> None:
     app = ctx.app
     ctx.command(
-        ("/clear-screen", "/clearscreen", "/cls"), _cmd_clear_screen,
+        # Ryan, 2026-12-04 (audit page, clear_name = "screen"): /clear clears the screen; only /new starts a conversation.
+        ("/clear", "/clear-screen", "/clearscreen", "/cls"), _cmd_clear_screen,
         palette="Clear screen",
         help="Tidies the view. Your conversation is kept.",
         group="screen",
@@ -479,20 +463,9 @@ def _register(ctx) -> None:
         group="backend",
         order=76,
     )
-    ctx.command(
-        ("/keys",), _cmd_keys,
-        palette="Keys",
-        help="Which keys do what right now.",
-        group="app",
-        order=30,
-    )
-    ctx.command(
-        ("/test-sidebar",), _cmd_test_sidebar,
-        palette="Test sidebar dialog",
-        help="Open a demo dialog in the current Dialog style.",
-        group="app",
-        order=31,
-    )
+    # A developer demo: typeable, but not offered in the palette (Ryan, 2026-12-04, audit page, hygiene
+    # "hide_test").
+    ctx.command(("/test-sidebar",), _cmd_test_sidebar)
     ctx.command(
         ("/screenshot",), _cmd_screenshot,
         palette="Screenshot",

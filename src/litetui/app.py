@@ -1527,7 +1527,7 @@ class LiteTUI(App):
         Binding("ctrl+shift+c", "screen.copy_text", "Copy selection"),
         # Same collision as ctrl+v: Input binds ctrl+x to cut.
         Binding("ctrl+x", "clear_image", "Clear Image", priority=True),
-        Binding("ctrl+l", "clear_chat", "Clear Chat"),
+        Binding("ctrl+l", "clear_chat", "Clear screen"),  # runs /clear, which clears the screen (Ryan 2026-12-04)
         Binding("ctrl+t", "toggle_tools", "Tools on/off"),
         # shift+tab cycles the authority level, the way Claude Code's own
         # shift+tab cycles its permission modes -- the user gave that as the spec
