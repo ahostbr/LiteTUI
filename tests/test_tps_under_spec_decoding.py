@@ -130,8 +130,11 @@ async def test_the_thinking_header_settles_on_the_servers_count(monkeypatch, tmp
     server says the round was 60 tokens: the header must say 60, not 5."""
     monkeypatch.setattr(paths, "CONVO_DIR", tmp_path)
     app = _app()
+    # A thinking-only round is exactly what auto-continue answers (Ryan 2026-12-04); this test is about the
+    # round's header, so the turn ends with it, as it did before that feature.
     app.settings = Settings(tools_enabled=False, autocompact_enabled=False,
-                            wake_after_compact=False, clear_screen_after_compact=False)
+                            wake_after_compact=False, clear_screen_after_compact=False,
+                            auto_continue_after_thinking=False)
     app.model_id = "fixture"
     app.available_models = ["fixture"]
     app._system = lambda *a, **k: None

@@ -525,6 +525,10 @@ class Settings:
     #: round's leading read-only calls run concurrently (results still land in call order).
     #: Off (default until Ryan decides): one call after another, exactly as before.
     parallel_tool_calls: bool = False
+    #: Ryan 2026-12-04: "we need to add a thinking stop without a reponse automatic continue to litetui". On: a
+    #: round that ends after thinking with no answer and no tool call is sent a short continue (at most twice in
+    #: a row, said in the transcript). Off: such a round ends the turn, as before.
+    auto_continue_after_thinking: bool = True
     #: T1049-B: seconds a locked seat waits for its SPAWNING agent to answer an
     #: [APPROVAL] inbox message before the turn stops and is logged (Marquee
     #: f4d49382: 600 s, no answer = deny). Read by approval_relay.timeout_s.

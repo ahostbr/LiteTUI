@@ -218,6 +218,15 @@ COMPACT_PROMPT = load_prompt("compact")
 # inventing a task to resume when there was none - a ping without an exit
 # would cost a full turn every time someone compacted just to free context.
 WAKE_AFTER_COMPACT = load_prompt("wake-after-compact")
+# Auto-continue after a thinking-only round (Ryan, 2026-12-04: "we need to add a thinking stop without a
+# reponse automatic continue to litetui"). A round whose stream carried reasoning and then ended with no
+# answer text and no tool call used to end the turn silently; the loop now sends one of these, user role
+# like the wake ping, at most AUTO_CONTINUE_MAX times in a row (`settings.auto_continue_after_thinking`).
+AUTO_CONTINUE_MAX = 2
+AUTO_CONTINUE_STOPPED = ("You stopped after thinking, without an answer or a tool call. Continue: give your "
+                         "answer, or make the tool call you were about to make.")
+AUTO_CONTINUE_LENGTH = ("Your reply hit the output limit while you were still thinking. Continue from where you "
+                        "were and keep the rest of the thinking short: give your answer or make the tool call.")
 
 
 
@@ -9621,6 +9630,7 @@ class LiteTUI(App):
                            and getattr(self, "_hook_source", None) in tool_policy.UNATTENDED_SOURCES)
         retry_budget = model_transport.CodexRequestRetry() if recover_request else None
         retry_kwargs = None
+        auto_continues = 0      # thinking-only rounds answered with a continue, in a row
         _iteration = 0
         while _iteration < self.settings.tool_iterations:
             # /pause: THE WHOLE LOOP HOLDS HERE. the user, 2026-09-18: "the entire
@@ -10271,6 +10281,21 @@ class LiteTUI(App):
                 return
             if not native_loop:
                 self._guard_last_exit = None  # a request finished under the guard
+            if text_full or tool_acc:
+                auto_continues = 0
+            elif (reasoning.strip() and not native_loop and auto_continues < AUTO_CONTINUE_MAX
+                  and getattr(self.settings, "auto_continue_after_thinking", True)):
+                # A THINKING-ONLY ROUND IS NOT AN ANSWER. Nothing above recorded it (no text, no tool call),
+                # and falling through would run the completion gate on "" and end the turn: the seat sat idle
+                # with its trace on screen. Say it, nudge, and take another round. `length` is the output
+                # limit cutting the thinking; any other finish is the model stopping on its own.
+                auto_continues += 1
+                cut = finish_reason == "length"
+                self._system(f"auto-continue ({auto_continues}/{AUTO_CONTINUE_MAX}): the model "
+                             + ("hit the output limit while thinking" if cut else "stopped after thinking")
+                             + ", with no answer and no tool call")
+                self._append({"role": "user", "content": AUTO_CONTINUE_LENGTH if cut else AUTO_CONTINUE_STOPPED})
+                continue
             if not tool_acc:
                 verdict = await hook_host.completion(self, text_full or "")
                 if verdict == "retry":

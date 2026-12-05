@@ -206,6 +206,7 @@ FIELD_DESCRIPTIONS = {
     "tool_iterations": "Maximum tool-use rounds in a turn before the agent is stopped.",
     "tool_auto_background_s": "Seconds before an eligible running shell call moves to background; zero disables it.",
     "parallel_tool_calls": "Trial: ask the model to send independent steps as separate calls, and start all but the last shell call of a round in the background so they run at the same time.",
+    "auto_continue_after_thinking": "When the model stops after thinking with no answer and no tool call, send a short continue (at most twice in a row).",
     "enter_interrupts": "Make Enter interrupt a running reply instead of queuing your message.",
     "tool_policy_profile": "Host-enforced tool permissions for typed turns, inbox work, and scheduled jobs.",
     "tool_always_allow": "Tool:authority approvals that skip future prompts at that authority; use sparingly.",
@@ -474,7 +475,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "agent", "Agent loop", "agent-execution", "Execution limits",
         "How far a turn can run before it yields or moves work aside.",
-        ("tools_enabled", "tool_iterations", "tool_auto_background_s", "parallel_tool_calls", "enter_interrupts"), scope="conversation", keywords=("tools", "iterations", "background", "parallel", "interrupt", "turn"),
+        ("tools_enabled", "tool_iterations", "tool_auto_background_s", "parallel_tool_calls", "auto_continue_after_thinking", "enter_interrupts"), scope="conversation", keywords=("tools", "iterations", "background", "parallel", "interrupt", "turn", "continue", "thinking"),
     ),
     _section(
         "agent", "Agent loop", "agent-authority", "Authority & approvals",
