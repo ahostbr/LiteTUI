@@ -89,8 +89,17 @@ async def test_unchosen_never_executes_and_actual_model_choice_persists(tmp_path
             assert app._should_ask_user_name()
             assert isinstance(app.screen, UserNameScreen)
             # Discovery may finish while onboarding owns the modal; never stack.
+            # The first run asks the name, then the model language (Ryan 2026-12-04), then the model.
+            from litetui.language_dialog import LanguageScreen
             await pilot.pause(0.2)
-            assert len(app.screen_stack) == 2
+            assert len(app.screen_stack) == 3
+            await pilot.press('enter')
+            for _ in range(15):
+                await pilot.pause(0.1)
+                if isinstance(app.screen, LanguageScreen):
+                    break
+            assert isinstance(app.screen, LanguageScreen)
+            assert len(app.screen_stack) == 2, "the model picker still waits for the onboarding dialogs"
             await pilot.press('enter')
         for _ in range(15):
             await pilot.pause(0.1)

@@ -348,6 +348,11 @@ class Settings:
     user_name: str = ""
     #: The one-time name question was answered, including deliberately blank.
     user_name_asked: bool = False
+    #: Ryan 2026-12-04: "add a prefered language setting, that asks the model to output in said language if it can
+    #: to its system prompt for all thinking and output responses ... leave all GUI english". A set language adds
+    #: one system-prompt line asking for reasoning and answers in it (English included: that is the line that
+    #: stops a model drifting into another language). Blank adds nothing. Asked once on a brand-new install.
+    preferred_language: str = ""
     #: The first-boot picker ran (it shows once, and only when BOTH engines
     #: are detected). Esc leaves this False so the question returns.
     backend_chosen: bool = False
@@ -525,6 +530,10 @@ class Settings:
     #: round's leading read-only calls run concurrently (results still land in call order).
     #: Off (default until Ryan decides): one call after another, exactly as before.
     parallel_tool_calls: bool = False
+    #: Ryan 2026-12-04: "we need to add a thinking stop without a reponse automatic continue to litetui". On: a
+    #: round that ends after thinking with no answer and no tool call is sent a short continue (at most twice in
+    #: a row, said in the transcript). Off: such a round ends the turn, as before.
+    auto_continue_after_thinking: bool = True
     #: T1049-B: seconds a locked seat waits for its SPAWNING agent to answer an
     #: [APPROVAL] inbox message before the turn stops and is logged (Marquee
     #: f4d49382: 600 s, no answer = deny). Read by approval_relay.timeout_s.

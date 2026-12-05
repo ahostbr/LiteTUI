@@ -206,6 +206,7 @@ FIELD_DESCRIPTIONS = {
     "tool_iterations": "Maximum tool-use rounds in a turn before the agent is stopped.",
     "tool_auto_background_s": "Seconds before an eligible running shell call moves to background; zero disables it.",
     "parallel_tool_calls": "Trial: ask the model to send independent steps as separate calls, and start all but the last shell call of a round in the background so they run at the same time.",
+    "auto_continue_after_thinking": "When the model stops after thinking with no answer and no tool call, send a short continue (at most twice in a row).",
     "enter_interrupts": "Make Enter interrupt a running reply instead of queuing your message.",
     "tool_policy_profile": "Host-enforced tool permissions for typed turns, inbox work, and scheduled jobs.",
     "tool_always_allow": "Tool:authority approvals that skip future prompts at that authority; use sparingly.",
@@ -230,6 +231,7 @@ FIELD_DESCRIPTIONS = {
     "clear_screen_after_compact": "Clear replaced transcript messages so the screen matches the model's context.",
     "compact_keep_recent": "Number of recent messages kept verbatim alongside the summary.",
     "user_name": "Name included in the assistant's system prompt; blank omits it.",
+    "preferred_language": "Language the model is asked to think and answer in; blank adds no line. The app stays in English.",
     "seat_name": "Name this seat asks the fleet registry to show in the footer and discover list.",
     "skills_enabled": "Offer indexed skills to the agent and load their full bodies only on request.",
     "skill_roots": "Additional folders scanned for skill indexes after the built-in library.",
@@ -474,7 +476,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "agent", "Agent loop", "agent-execution", "Execution limits",
         "How far a turn can run before it yields or moves work aside.",
-        ("tools_enabled", "tool_iterations", "tool_auto_background_s", "parallel_tool_calls", "enter_interrupts"), scope="conversation", keywords=("tools", "iterations", "background", "parallel", "interrupt", "turn"),
+        ("tools_enabled", "tool_iterations", "tool_auto_background_s", "parallel_tool_calls", "auto_continue_after_thinking", "enter_interrupts"), scope="conversation", keywords=("tools", "iterations", "background", "parallel", "interrupt", "turn", "continue", "thinking"),
     ),
     _section(
         "agent", "Agent loop", "agent-authority", "Authority & approvals",
@@ -519,7 +521,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "capabilities", "Capabilities", "cap-identity", "Fleet identity",
         "The name the harness registry sees.",
-        ("user_name", "seat_name"), scope="defaults", keywords=("user", "name", "fleet", "seat", "identity", "registry"),
+        ("user_name", "preferred_language", "seat_name"), scope="defaults", keywords=("user", "name", "fleet", "seat", "identity", "registry", "language"),
     ),
     _section(
         "capabilities", "Capabilities", "cap-skills", "Skills",

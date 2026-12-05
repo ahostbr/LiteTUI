@@ -1590,6 +1590,12 @@ class SettingsBody(Widget):
                             "always run one at a time. OFF: one call after another.",
                         )
                         yield from self._switch_row(
+                            "auto_continue_after_thinking", "Continue after a thinking-only stop",
+                            "ON: when the model stops after thinking with no answer and no tool "
+                            "call, a short continue is sent (at most twice in a row, said in the "
+                            "transcript). OFF: that round ends the turn.",
+                        )
+                        yield from self._switch_row(
                             "enter_interrupts", "Enter interrupts mid-turn",
                             "OFF: Enter queues a mid-turn message; ctrl+shift+enter "
                             "interrupts. ON: the two swap — Enter interrupts, the chord "
@@ -1778,6 +1784,12 @@ class SettingsBody(Widget):
                             "user_name", "Your name",
                             "Included in the assistant's system prompt. Blank = no name clause.",
                             placeholder="optional",
+                        )
+                        yield from self._text_row(
+                            "preferred_language", "Model language",
+                            "The model is asked to write its thinking and its answers in this language "
+                            "when it can. LiteTUI itself stays in English. Blank = no language line.",
+                            placeholder="e.g. English",
                         )
                         yield from self._text_row(
                             "seat_name", "Fleet seat name",
