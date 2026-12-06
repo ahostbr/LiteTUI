@@ -29,6 +29,37 @@ from collections.abc import Callable, Mapping, Sequence
 #: Never moved to the background by the plan, even where the schema would allow it.
 NEVER_BACKGROUND = frozenset({"subagent", "small_task", "ask_user_question"})
 
+#: LOCAL FAN-OUT (Ryan 2026-12-05, via Sentinel 540faa33 and 8c7430c7: "Make sure that we're able to use this new
+#: parallelization technique that Basalt added", then "Local by default" and "Yes, change it"). A host `subagent` is a
+#: prompt-only completion, not a tool-using spawned seat (subagent_dispatch's own docstring), so NEVER_BACKGROUND's
+#: "they spawn seats" does not hold for it. When two or more of a round's subagent calls go to a LOCAL engine (Basalt
+#: 0.7.0 batches up to `max-running` requests; measured 12-05: 1 / 4 / 8 children = 219 / 420 / 522 tok/s aggregate on
+#: one Ektome server), all but the last start in the background through the same T499 path, so they decode together.
+#: Independent of `parallel_tool_calls`: this is about one engine serving many children, not about shells.
+#: Cloud children (codex, claude, anthropic, free, cline) keep today's order: each is a separate provider call billed
+#: and rate-limited on its own, and nothing was measured for them.
+LOCAL_FANOUT = frozenset({"subagent"})
+
+
+def local_fanout_plan(calls: Sequence[tuple[str, object]], *, backgroundable: Callable[[str], bool],
+                      local: Callable[[Mapping], bool]) -> set[int]:
+    """Positions of a round's LOCAL subagent calls to start with background=true: all but the last of them, when
+    there are two or more. `local(args)` says whether that call's child runs on a local engine (it should answer
+    False when unsure: that only keeps the call in the foreground, as before)."""
+    picks = []
+    for k, (name, args) in enumerate(calls):
+        if name not in LOCAL_FANOUT or not isinstance(args, Mapping) or not backgroundable(name):
+            continue
+        try:
+            is_local = bool(local(args))
+        except Exception:  # noqa: BLE001 - unsure is "not local": today's foreground order
+            is_local = False
+        if is_local:
+            picks.append(k)
+    if len(picks) < 2:
+        return set()
+    return {k for k in picks[:-1] if not calls[k][1].get("background")}
+
 PROMPT_NOTE = (
     "Parallel tool calls are ON. When you have several independent steps (reads, searches, "
     "commands that don't depend on each other), send them as SEPARATE tool calls in ONE "
