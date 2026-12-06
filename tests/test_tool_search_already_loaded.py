@@ -47,6 +47,42 @@ def test_a_keyword_search_names_the_loaded_tool_before_the_deferred_ones() -> No
     assert again.startswith("Already loaded, call directly (no search needed): view_image. no deferred tool matches")
 
 
+def _names(reg) -> set[str]:
+    return {s["function"]["name"] for s in reg.tool_specs()}
+
+
+def test_a_resident_name_is_offered_from_the_first_request_and_only_that_one() -> None:
+    """Ryan 2026-12-05: "Make sure that we're able to use this new parallelization technique that Basalt added".
+    Ektome on Basalt 0.7.0 had tool_search in its rendered prompt and never called it, so a deferred subagent was out
+    of reach; `resident_names` offers one deferred built-in without the ~2,600 tokens of static_resident."""
+    reg = _registry()
+    reg.add_tool("test", _spec("subagent", "Delegate a prompt to a child model"), lambda args: "ran")
+    reg.deferred_static = frozenset({"studio", "listen", "subagent"})
+    assert {"subagent", "studio", "listen"}.isdisjoint(_names(reg))
+    resident = {"on": True}
+    reg.resident_names = lambda: frozenset({"subagent"}) if resident["on"] else frozenset()
+    assert "subagent" in _names(reg) and {"studio", "listen"}.isdisjoint(_names(reg))
+    assert "subagent" not in {s["function"]["name"] for s in reg.deferred_specs()}
+    resident["on"] = False                                                 # evaluated per call: the toggle turned off
+    assert "subagent" not in _names(reg)
+
+
+def test_the_plugin_makes_subagent_resident_only_for_a_local_child() -> None:
+    from types import SimpleNamespace as NS
+    state = {"local": True}
+
+    def is_local(args):
+        if state["local"] is None:
+            raise RuntimeError("route unreadable")
+        return state["local"]
+    app = NS(_subagent_child_is_local=is_local)
+    assert tool_search._local_subagent_names(app) == frozenset({"subagent"})
+    state["local"] = False
+    assert tool_search._local_subagent_names(app) == frozenset()
+    state["local"] = None                                                  # doubt keeps today's deferral
+    assert tool_search._local_subagent_names(app) == frozenset()
+
+
 def test_a_search_with_nothing_loaded_to_name_reads_as_before() -> None:
     reg = _registry()
     assert tool_search._run(reg, {"query": "audio"}).startswith("Loaded 1 tool(s): listen. Callable from your next turn on.")

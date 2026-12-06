@@ -289,6 +289,10 @@ class PluginRegistry:
         #: its experts. Loading four built-in schemas mid-conversation cost 250 s and 281 s (measured 2026-11-08), against
         #: ~2,600 tokens once. Evaluated per call so a /model switch takes effect at once.
         self.static_resident = lambda: False
+        #: Deferred built-ins offered from the first request anyway, by name (a narrower static_resident): the
+        #: tool_search plugin makes `subagent` one when its child runs on a local engine (Ryan 2026-12-05: "Make sure
+        #: that we're able to use this new parallelization technique that Basalt added"). Evaluated per call.
+        self.resident_names = lambda: frozenset()
         #: T1306-D (prefix audit P5). Names the conversation's frozen tool advertisement has not taken: a tool that became
         #: available after the first request. Withheld counts as DEFERRED (searchable, dispatchable) until activated.
         #: Owned by tool_advert.ToolAdvert, empty unless the backend keeps a prefix cache.
@@ -389,7 +393,7 @@ class PluginRegistry:
             return False
         if dynamic:
             return self.defer_dynamic
-        return name in self.deferred_static and not self.static_resident()
+        return name in self.deferred_static and not self.static_resident() and name not in self.resident_names()
 
     def _offerable(self, deferred: bool) -> list[dict]:
         """The gated, not-switched-off specs — split by whether they are

@@ -14,6 +14,7 @@ from litetui.llm_backend import BackendError
 SILENT = ("silent", None, "no answer to /health")
 #: The autouse fixture below stubs the probe per test; the real one, read at load.
 _REAL_PROBE = eng.probe
+_REAL_RUNTIME_MISSING = eng.runtime_missing
 
 
 class _Settings:
@@ -305,6 +306,24 @@ def test_what_is_missing_is_said_in_words(tmp_path, monkeypatch):
     monkeypatch.setattr(eng, "runtime_missing", lambda root: "the CUDA 13 runtime (cudart64_13.dll) is missing; nothing was started.")
     with pytest.raises(BackendError, match="CUDA 13 runtime"):
         eng.launch_plan(settings)
+
+
+def test_the_cuda_runtime_counts_beside_the_exe_or_in_a_path_folder(tmp_path, monkeypatch):
+    """Basalt 0.7.0's archive ships no CUDA DLLs; the toolkit's bin\\x64 on PATH is enough. shutil.which never
+    matches a .dll (PATHEXT), which refused every 0.7.0 start (2026-12-05)."""
+    monkeypatch.setattr(eng.os, "name", "nt")
+    root = tmp_path / "basalt"
+    (root / "bin").mkdir(parents=True)
+    cuda = tmp_path / "cuda" / "bin" / "x64"
+    cuda.mkdir(parents=True)
+    monkeypatch.setenv("PATH", str(tmp_path / "elsewhere"))
+    assert "CUDA 13 runtime" in _REAL_RUNTIME_MISSING(root)
+    (cuda / eng.RUNTIME_DLL).write_bytes(b"")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'elsewhere'}{eng.os.pathsep}{cuda}{eng.os.pathsep}")
+    assert _REAL_RUNTIME_MISSING(root) is None                                  # on PATH
+    monkeypatch.setenv("PATH", "")
+    (root / "bin" / eng.RUNTIME_DLL).write_bytes(b"")
+    assert _REAL_RUNTIME_MISSING(root) is None                                  # beside the exe
 
 
 def test_a_venv_older_than_the_servers_own_minimum_is_refused_before_a_start(tmp_path):

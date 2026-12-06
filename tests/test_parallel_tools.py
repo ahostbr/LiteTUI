@@ -41,6 +41,33 @@ def test_subagent_small_task_and_questions_are_never_planned():
     assert plan([("subagent", {"prompt": "p"}), sh, sh]) == {1}
 
 
+def fanout(calls, local=lambda a: True):
+    return parallel_tools.local_fanout_plan(calls, backgroundable=lambda n: n in SHELLS, local=local)
+
+
+def test_two_or_more_local_subagents_start_together_all_but_the_last():
+    """Ryan 12-05: "Make sure that we're able to use this new parallelization technique that Basalt added"."""
+    sub = ("subagent", {"prompt": "p"})
+    assert fanout([sub, sub, sub]) == {0, 1}
+    assert fanout([("read", {"path": "a"}), sub, ("bash", {"command": "x"}), sub]) == {1}   # shells are not its business
+    assert fanout([sub]) == set() and fanout([]) == set()
+    assert fanout([("subagent", {"prompt": "p", "background": True}), sub, sub]) == {1}       # already background
+    assert fanout([("subagent", None), sub, sub]) == {1}                                       # unusable args
+    assert fanout([("small_task", {"prompt": "q"}), ("small_task", {"prompt": "q"})]) == set()
+
+
+def test_cloud_or_unsure_children_keep_todays_order():
+    sub = ("subagent", {"prompt": "p"})
+    cloud = ("subagent", {"prompt": "p", "backend": "codex", "model": "m"})
+    assert fanout([sub, sub], local=lambda a: False) == set()
+    assert fanout([cloud, sub, sub], local=lambda a: a.get("backend") != "codex") == {1}
+    assert fanout([cloud, cloud], local=lambda a: a.get("backend") != "codex") == set()
+
+    def boom(a):
+        raise RuntimeError("route unreadable")
+    assert fanout([sub, sub, sub], local=boom) == set()
+
+
 def test_a_shell_followed_by_a_write_stays_in_the_foreground():
     sh = ("bash", {"command": "x"})
     w = ("edit", {"path": "a.py"})
@@ -195,6 +222,51 @@ async def test_off_runs_one_at_a_time_exactly_as_before(app, monkeypatch):
     spans = sorted(app.spans, key=lambda s: s[1])
     assert all(spans[k + 1][1] >= spans[k][2] for k in range(2))
     assert not app.wakes and not any(e.get("type") == "parallel_tools" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_local_subagents_overlap_with_parallel_tool_calls_off(app, monkeypatch):
+    """The fan-out does not wait for the shell trial's switch; `slow` stands in for a local subagent."""
+    app.settings.parallel_tool_calls = False
+    monkeypatch.setattr(parallel_tools, "LOCAL_FANOUT", frozenset({"slow"}))
+    app._subagent_child_is_local = lambda args: True
+    results, events = await run_round(app, monkeypatch, [call(i, "slow", {"tag": f"s{i}"}) for i in range(3)],
+                                      wakes=2)
+    assert [m["content"].startswith("[task ") for m in results] == [True, True, False]
+    assert len(app.spans) == 3 and overlapped(app.spans)
+    assert {"type": "parallel_tools", "calls": 3, "backgrounded": 2} in events
+
+
+@pytest.mark.asyncio
+async def test_non_local_subagents_still_run_one_at_a_time(app, monkeypatch):
+    app.settings.parallel_tool_calls = False
+    monkeypatch.setattr(parallel_tools, "LOCAL_FANOUT", frozenset({"slow"}))
+    app._subagent_child_is_local = lambda args: False
+    results, events = await run_round(app, monkeypatch, [call(i, "slow", {"tag": f"s{i}"}) for i in range(3)])
+    assert [m["content"] for m in results] == ["s0 done", "s1 done", "s2 done"]
+    spans = sorted(app.spans, key=lambda s: s[1])
+    assert all(spans[k + 1][1] >= spans[k][2] for k in range(2))
+    assert not any(e.get("type") == "parallel_tools" for e in events)
+
+
+def test_a_child_is_local_only_with_the_toggle_on_and_a_local_route(app, monkeypatch):
+    from litetui import settings_runtime, subagent_routing
+    state = {"enabled": True, "route": {"backend": "basalt", "model": "Ektome"}}
+    svc = NS(global_value=lambda key: (True, state["enabled"]) if key == "allow_local_subagents" else (False, None))
+    monkeypatch.setattr(settings_runtime, "service_for", lambda a: svc)
+    seen = []
+
+    def route(a, explicit_model=None):
+        seen.append(explicit_model)
+        return dict(state["route"])
+    monkeypatch.setattr(subagent_routing, "resolve_route", route)
+    assert app._subagent_child_is_local({"prompt": "p"}) is True                       # follows the parent: basalt
+    assert app._subagent_child_is_local({"prompt": "p", "backend": "codex", "model": "x"}) is False
+    assert app._subagent_child_is_local({"prompt": "p", "model": "other"}) is True and seen[-1] == "other"
+    state["route"] = {"backend": "codex", "model": "gpt"}
+    assert app._subagent_child_is_local({"prompt": "p"}) is False                      # a cloud route
+    state.update(enabled=False, route={"backend": "basalt", "model": "Ektome"})
+    assert app._subagent_child_is_local({"prompt": "p"}) is False                      # the expert toggle off
 
 
 @pytest.mark.asyncio

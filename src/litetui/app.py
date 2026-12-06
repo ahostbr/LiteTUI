@@ -3748,21 +3748,14 @@ class LiteTUI(App):
         return self._loop_warn(name, args, staged), True
 
     def _parallel_background_plan(self, calls) -> set:
-        """T1455-C: the round's call indexes to start with background=true (empty when off).
+        """The round's call indexes to start with background=true: two or more LOCAL subagent calls always
+        (parallel_tools.LOCAL_FANOUT), and T1455-C's shells when parallel_tool_calls is on.
 
         Only the decision lives here; each call still goes through _execute_tool, and a planned
         one takes the existing T499 background path there (see parallel_tools)."""
-        if not getattr(self.settings, "parallel_tool_calls", False) or len(calls) < 2:
+        if len(calls) < 2:
             return set()
         from litetui import parallel_tools
-        file_writes = {tool_policy.WORKSPACE_WRITE, tool_policy.EXTERNAL_WRITE,
-                       tool_policy.DESTRUCTIVE_IRREVERSIBLE}
-
-        def writes(name, args):
-            policy = self.plugins.policy_for(name)
-            # No policy = unknown effects: treat as a write, which only keeps a shell foreground.
-            return policy is None or bool(set(policy.classify(args, paths.ROOT)) & file_writes)
-
         parsed = []
         for i, slot in calls:
             try:
@@ -3770,11 +3763,37 @@ class LiteTUI(App):
             except Exception:
                 args = None
             parsed.append((i, slot["name"], args))
-        plan = parallel_tools.background_plan([(name, args) for _, name, args in parsed],
-                                              backgroundable=tasks_mod.backgroundable, writes=writes)
+        named = [(name, args) for _, name, args in parsed]
+        # Local subagents fan out whatever parallel_tool_calls says (parallel_tools.LOCAL_FANOUT: why).
+        plan = parallel_tools.local_fanout_plan(named, backgroundable=tasks_mod.backgroundable,
+                                                local=self._subagent_child_is_local)
+        if getattr(self.settings, "parallel_tool_calls", False):
+            file_writes = {tool_policy.WORKSPACE_WRITE, tool_policy.EXTERNAL_WRITE,
+                           tool_policy.DESTRUCTIVE_IRREVERSIBLE}
+
+            def writes(name, args):
+                policy = self.plugins.policy_for(name)
+                # No policy = unknown effects: treat as a write, which only keeps a shell foreground.
+                return policy is None or bool(set(policy.classify(args, paths.ROOT)) & file_writes)
+
+            plan |= parallel_tools.background_plan(named, backgroundable=tasks_mod.backgroundable, writes=writes)
         if plan:
             self._rpc_emit({"type": "parallel_tools", "calls": len(calls), "backgrounded": len(plan)})
         return {parsed[k][0] for k in plan}
+
+    def _subagent_child_is_local(self, args) -> bool:
+        """Will this subagent call's child run on a local engine, and may it (the expert toggle)? The same route
+        complete_child takes (subagent_routing.resolve_route, or the call's own backend + model); False when
+        local children are off, so a refused child keeps today's foreground order."""
+        from litetui.settings_runtime import service_for
+        from litetui.subagent_routing import LOCAL_BACKENDS, resolve_route
+        _, enabled = service_for(self).global_value("allow_local_subagents")
+        if not enabled:
+            return False
+        explicit_model = str(args.get("model") or "").strip() or None
+        explicit_backend = str(args.get("backend") or "").strip() or None
+        backend = explicit_backend or resolve_route(self, explicit_model)["backend"]
+        return backend in LOCAL_BACKENDS
 
     async def _observe_tool_outcome(self, name, args, aw, profile, captured):
         result, ok, cancelled = "", False, False
