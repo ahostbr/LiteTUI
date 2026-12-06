@@ -323,6 +323,8 @@ class Settings:
     basalt_expert_cache: str | None = None
     basalt_conversation_cache_mib: int | None = None
     basalt_spec: int | None = None
+    #: Requests Basalt runs and keeps on the card at once (its max-running, 1..64); blank is the model's most.
+    basalt_max_running: int | None = None
     basalt_vision: str | None = None
     #: Any other Basalt setting, as a JSON object for the model's entry of its config.
     basalt_extra_settings: str | None = None

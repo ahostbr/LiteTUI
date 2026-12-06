@@ -173,6 +173,10 @@ VRAM_RESERVE_FLOOR_MIB = 256
 #: What LiteTUI starts Strata with too (T1306-A): RAM for parked conversations, so a side call
 #: does not cost the main conversation its cache. Basalt's own default is 0 (off).
 DEFAULT_CONVERSATION_CACHE_MIB = 8192
+#: Basalt's own bound on max-running (docs/configuration/index.md: "1..64"). Blank leaves the model's most, 64 for
+#: Qwen4 and Ektome; each conversation kept on the card holds its KV there (2026-12-05: about 104 MiB per Ektome
+#: picture conversation, 24.0 GB at 1 vs 31.5 GB at 64 over 200 pictures).
+MAX_RUNNING_LIMIT = 64
 #: The free-text field: a JSON object of further Basalt settings for the model's entry.
 EXTRA_FIELD = "basalt_extra_settings"
 #: Settings that change what the model writes (docs/precision: "lossy routing flags"). Ryan
@@ -382,6 +386,9 @@ def validate(settings) -> None:
         value = getattr(settings, name, None)
         if value is not None and value < 0:
             raise ValueError(f"{name}: must be zero or more")
+    running = getattr(settings, "basalt_max_running", None)
+    if running is not None and not 1 <= running <= MAX_RUNNING_LIMIT:
+        raise ValueError(f"basalt_max_running: write a number from 1 to {MAX_RUNNING_LIMIT}, or leave it blank")
     extra_settings(settings)
 
 
@@ -440,6 +447,9 @@ def run_config(settings, pack: Path, port: int) -> dict:
     spec = getattr(settings, "basalt_spec", None)
     if spec is not None:
         model["spec"] = spec
+    running = getattr(settings, "basalt_max_running", None)
+    if running is not None:
+        model["max-running"] = running
     vision = effective_vision(settings, pack)
     if vision:
         model["vision"] = vision

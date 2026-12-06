@@ -109,7 +109,7 @@ def test_every_table_that_names_the_local_engines_names_basalt():
     assert "basalt" in subagent_local.LOADS_ON_REQUEST
     assert "basalt" in Settings().prefix_cache_backends
     fields = [name for name in SETTING_SPECS if name.startswith("basalt_")]
-    assert len(fields) == 12
+    assert len(fields) == 13          # 12 + basalt_max_running (2026-12-05)
     for name in fields:
         spec = SETTING_SPECS[name]
         if name == "basalt_host":      # where to connect: per conversation, applied by a reconnect

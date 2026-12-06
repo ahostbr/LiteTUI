@@ -26,6 +26,7 @@ class _Settings:
     basalt_expert_cache = None
     basalt_conversation_cache_mib = None
     basalt_spec = None
+    basalt_max_running = None
     basalt_vision = None
     basalt_extra_settings = None
 
@@ -151,11 +152,12 @@ def test_every_load_option_lands_under_basalts_own_key(tmp_path):
     settings.basalt_expert_cache = "9000"
     settings.basalt_conversation_cache_mib = 0
     settings.basalt_spec = 4
+    settings.basalt_max_running = 2
     settings.basalt_vision = "dynamic"
     settings.basalt_extra_settings = '{"prefill": "auto:16384", "resident-budget-gib": 40}'
     assert eng.run_config(settings, pack, 8091)["models"][0] == {
         "model": str(pack), "alias": "m", "max-context": 150000, "kv": "k8v4", "vram-reserve-mib": 2000,
-        "expert-cache": 9000, "conversation-cache-mib": 0, "spec": 4, "vision": "dynamic",
+        "expert-cache": 9000, "conversation-cache-mib": 0, "spec": 4, "max-running": 2, "vision": "dynamic",
         "prefill": "auto:16384", "resident-budget-gib": 40}
     settings.basalt_expert_cache = "auto"
     assert eng.run_config(settings, pack, 8091)["models"][0]["expert-cache"] == "auto"
@@ -241,6 +243,8 @@ def test_settings_says_what_blank_vision_means_for_the_chosen_pack(tmp_path):
     ("basalt_vram_reserve_mib", 100, "refuses less than 256 MiB"),
     ("basalt_expert_cache", "lots", "write auto or a whole number"),
     ("basalt_spec", -1, "basalt_spec: must be zero or more"),
+    ("basalt_max_running", 0, "basalt_max_running: write a number from 1 to 64"),
+    ("basalt_max_running", 65, "basalt_max_running: write a number from 1 to 64"),
     ("basalt_extra_settings", "{not json", "basalt_extra_settings: not valid JSON"),
     ("basalt_extra_settings", '["route-tail-skip"]', "write a JSON object"),
     ("basalt_extra_settings", '{"model": "other.basalt"}', "model is set by /model, not here"),

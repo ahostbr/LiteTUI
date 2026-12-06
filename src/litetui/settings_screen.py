@@ -1354,8 +1354,17 @@ class SettingsBody(Widget):
                         yield from self._text_row(
                             "basalt_expert_cache", "Basalt: expert cache size (expert-cache)",
                             "Experts kept in VRAM: auto fills the card down to the VRAM reserve, a "
-                            "number fixes the count. Leave auto unless you have measured.",
+                            "number fixes the count. Smaller cache = less VRAM, slower replies (the "
+                            "rest are read from RAM). Leave auto unless you have measured.",
                             placeholder="auto, or a slot count",
+                        )
+                        yield from self._text_row(
+                            "basalt_max_running", "Basalt: conversations at once (max-running)",
+                            "How many requests Basalt runs and keeps on the card at once, 1 to 64. "
+                            "Blank is the model's most (64 for Qwen4 and Ektome). Fewer = less VRAM "
+                            "(each kept conversation holds its own cache on the card), no parallel "
+                            "requests past the number. Applies on the next /engine start.",
+                            placeholder="blank = the model's most",
                         )
                         yield from self._text_row(
                             "basalt_conversation_cache_mib", "Basalt: parked conversations, MiB (conversation-cache-mib)",
@@ -1366,7 +1375,7 @@ class SettingsBody(Widget):
                         yield from self._text_row(
                             "basalt_spec", "Basalt: draft window, tokens (spec)",
                             "The most tokens drafted and checked together. Blank is Basalt's 8; "
-                            "0 or 1 turns drafting off. Output is the same either way.",
+                            "0 or 1 turns drafting off (slower replies). Output is the same either way.",
                             placeholder="blank = 8",
                         )
                         yield from self._optional_choice_row(
