@@ -292,6 +292,9 @@ class PluginRegistry:
         #: Deferred built-ins offered from the first request anyway, by name (a narrower static_resident): the
         #: tool_search plugin makes `subagent` one when its child runs on a local engine (Ryan 2026-12-05: "Make sure
         #: that we're able to use this new parallelization technique that Basalt added"). Evaluated per call.
+        #: They are also advertised FIRST: Ektome (Qwen4 35B abliterated) on Basalt 0.7.0 had all 20 tools rendered and
+        #: still reasoned "The available functions are powershell and bash", reading only the head of the list (Ryan
+        #: 2026-12-06 on Sentinel's form: "Yes, move it up").
         self.resident_names = lambda: frozenset()
         #: T1306-D (prefix audit P5). Names the conversation's frozen tool advertisement has not taken: a tool that became
         #: available after the first request. Withheld counts as DEFERRED (searchable, dispatchable) until activated.
@@ -411,6 +414,10 @@ class PluginRegistry:
                 if s["function"]["name"] not in off
                 and self._is_deferred(s["function"]["name"], True) is deferred
             )
+        if not deferred:
+            lead = self.resident_names()
+            if lead:  # stable: the resident names first, everything else in its old order
+                specs.sort(key=lambda s: s["function"]["name"] not in lead)
         return specs
 
     def deferred_specs(self) -> list[dict]:

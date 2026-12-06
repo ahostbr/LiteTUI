@@ -67,6 +67,19 @@ def test_a_resident_name_is_offered_from_the_first_request_and_only_that_one() -
     assert "subagent" not in _names(reg)
 
 
+def test_a_resident_name_is_advertised_first_and_the_rest_keep_their_order() -> None:
+    """Ryan 2026-12-06 ("Yes, move it up"): Ektome reads only the head of its tool list, so a resident subagent leads."""
+    reg = _registry()
+    reg.add_tool("test", _spec("subagent", "Delegate a prompt to a child model"), lambda args: "ran")
+    reg.deferred_static = frozenset({"studio", "listen", "subagent"})
+    before = [s["function"]["name"] for s in reg.tool_specs()]
+    assert before == ["read", "view_image", "tool_search"]
+    reg.resident_names = lambda: frozenset({"subagent"})
+    assert [s["function"]["name"] for s in reg.tool_specs()] == ["subagent", *before]
+    reg.resident_names = lambda: frozenset()                               # no local child: the old order, untouched
+    assert [s["function"]["name"] for s in reg.tool_specs()] == before
+
+
 def test_the_plugin_makes_subagent_resident_only_for_a_local_child() -> None:
     from types import SimpleNamespace as NS
     state = {"local": True}
