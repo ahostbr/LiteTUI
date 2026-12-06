@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import struct
 from pathlib import Path
 
@@ -542,12 +541,21 @@ def log_path() -> Path:
     return data_root() / ".basalt" / "litetui-basalt-server.log"
 
 
+def _dll_on_path(name: str) -> bool:
+    """Is `name` in a PATH folder, as the Windows loader would find it? Not shutil.which: that only matches PATHEXT
+    extensions (.COM .EXE ...), so on Python 3.11 `which("cudart64_13.dll")` is None even with the CUDA toolkit's
+    bin\\x64 on PATH (measured 2026-12-05). Basalt 0.7.0's release archive ships no CUDA DLLs and loads them from
+    PATH, so that miss refused every start."""
+    return any((Path(folder) / name).is_file()
+               for folder in os.environ.get("PATH", "").split(os.pathsep) if folder.strip())
+
+
 def runtime_missing(root: Path) -> str | None:
     """The sentence for a missing CUDA runtime, or None. Checked before the spawn because the
     engine otherwise dies in a Windows dialog, or with a bare exit code nobody can read."""
     if os.name != "nt":
         return None
-    if (engine_exe(root).parent / RUNTIME_DLL).is_file() or shutil.which(RUNTIME_DLL):
+    if (engine_exe(root).parent / RUNTIME_DLL).is_file() or _dll_on_path(RUNTIME_DLL):
         return None
     return (f"the CUDA 13 runtime ({RUNTIME_DLL}, cublas64_13.dll, cublasLt64_13.dll) is neither beside "
             f"{engine_exe(root)} nor on PATH — install the CUDA 13 runtime or copy those files there; "
