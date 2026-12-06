@@ -71,6 +71,15 @@ def _run(reg, args: dict, mcp=None) -> str:
     )
 
 
+def _local_subagent_names(app) -> frozenset[str]:
+    """{"subagent"} when a subagent call without its own route would run on a local engine, else empty (and on any
+    doubt: the tool then stays deferred, as before)."""
+    try:
+        return frozenset({"subagent"}) if app._subagent_child_is_local({}) else frozenset()
+    except Exception:  # noqa: BLE001 - an unreadable route keeps today's deferral
+        return frozenset()
+
+
 def _register(ctx) -> None:
     app = ctx.app
     reg = app.plugins
@@ -80,6 +89,11 @@ def _register(ctx) -> None:
     # Its own predicate, NOT _prefix_cache_backend: widening compaction to every prefix-cache backend (T1306-C) must not
     # also add ~2,600 tokens of window to every request there. Tool advertisement is decided by P5.
     reg.static_resident = lambda: bool(getattr(app, "_resident_builtins_backend", lambda: False)())
+    # `subagent` alone rides from the first request when its child would run on a local engine (the toggle on and a
+    # local route): measured 2026-12-05, Ektome on Basalt 0.7.0 had tool_search in its rendered prompt (POST
+    # /apply-template: all 19 tools present) and still never called it, so a deferred subagent was out of its reach.
+    # One schema (~600 tokens), not the ~2,600 of every deferred built-in that static_resident would add.
+    reg.resident_names = lambda: _local_subagent_names(app)
     mcp = getattr(app, "mcp", None)
     ctx.tool(tool_schemas.load("tool_search"), lambda args: _run(reg, args, mcp), policy=READ_POLICY)
 
