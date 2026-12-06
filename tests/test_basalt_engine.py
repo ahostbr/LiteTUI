@@ -183,6 +183,7 @@ def test_a_packs_launch_json_sets_that_model_only_and_the_free_text_field_still_
     ('{"settings": {"drafter": "mtp"}}', "version is None"),
     ('{"version": 1, "settings": ["drafter"]}', "must be an object of Basalt settings"),
     ('{"version": 1, "settings": {"model": "other.basalt"}}', "model is set by /model"),
+    ('{"version": 1, "settings": {"parallel": 4}}', "parallel is gone since Basalt 0.7.0"),
 ])
 def test_a_launch_json_that_cannot_be_obeyed_refuses_the_start(tmp_path, body, words):
     settings, (pack,) = _install(tmp_path, "m")
@@ -248,6 +249,9 @@ def test_settings_says_what_blank_vision_means_for_the_chosen_pack(tmp_path):
     ("basalt_extra_settings", "{not json", "basalt_extra_settings: not valid JSON"),
     ("basalt_extra_settings", '["route-tail-skip"]', "write a JSON object"),
     ("basalt_extra_settings", '{"model": "other.basalt"}', "model is set by /model, not here"),
+    # Basalt 0.7.0 (#1286) stops at start on these; slots come from the KV pool, max-running caps them
+    ("basalt_extra_settings", '{"slots": 4}', r"slots is gone since Basalt 0\.7\.0 .*max-running"),
+    ("basalt_extra_settings", '{"batch": 8, "parallel": 2}', "batch, parallel are gone since Basalt 0.7.0"),
     ("basalt_max_context", 300000, "past the model's trained 262144 tokens"),
 ])
 def test_a_load_option_basalt_would_refuse_is_refused_before_anything_starts(tmp_path, field, value, words):
@@ -301,6 +305,27 @@ def test_what_is_missing_is_said_in_words(tmp_path, monkeypatch):
     monkeypatch.setattr(eng, "runtime_missing", lambda root: "the CUDA 13 runtime (cudart64_13.dll) is missing; nothing was started.")
     with pytest.raises(BackendError, match="CUDA 13 runtime"):
         eng.launch_plan(settings)
+
+
+def test_a_venv_older_than_the_servers_own_minimum_is_refused_before_a_start(tmp_path):
+    """Basalt 0.7.0's serve/server.py stops at once under Python 3.11 (#1259); the minimum is the server's own
+    guard, so an install without one (0.6.x) is never refused."""
+    settings, _packs = _install(tmp_path, "m")
+    root = Path(settings.basalt_root)
+    cfg = root / ".venv" / "pyvenv.cfg"
+    assert eng.python_too_old(root) is None                                   # no pyvenv.cfg, no guard
+    cfg.write_text("home = C:\\Python311\nversion = 3.11.9\n", encoding="utf-8")
+    assert eng.python_too_old(root) is None                                   # 0.6.x: no guard in server.py
+    (root / "serve" / "server.py").write_text(
+        'import sys\nif sys.version_info < (3, 12):\n    print("[server] error: Python 3.12 or newer is required")\n',
+        encoding="utf-8")
+    with pytest.raises(BackendError, match=r"needs Python 3\.12 or newer and its \.venv is 3\.11.*nothing was started"):
+        eng.launch_plan(settings)
+    cfg.write_text("home = C:\\Python312\nversion = 3.12.9\n", encoding="utf-8")
+    assert eng.python_too_old(root) is None
+    cfg.write_text("home = /usr\nversion_info = 3.13.1.final.0\n", encoding="utf-8")   # uv writes version_info
+    assert eng.python_too_old(root) is None
+    eng.launch_plan(settings)
 
 
 # ── start ────────────────────────────────────────────────────────────────────

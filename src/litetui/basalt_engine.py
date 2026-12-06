@@ -185,6 +185,17 @@ EXTRA_FIELD = "basalt_extra_settings"
 LOSSY_KEYS = ("route-tail-skip", "route-prior", "relaxed-drafting")
 #: Keys the run config owns; the free-text field may not replace them.
 _OWNED_KEYS = ("model", "alias")
+#: Gone in Basalt 0.7.0 (#1286: "`--batch`, `--slots` and the config's `parallel` are gone ... A config that
+#: still has `parallel` stops at start"); slots now come from the KV pool and `max-running` caps them.
+_REMOVED_KEYS = ("parallel", "batch", "slots")
+
+
+def _removed(keys) -> str | None:
+    gone = [k for k in keys if k in _REMOVED_KEYS]
+    if not gone:
+        return None
+    return (f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} gone since Basalt 0.7.0 (it makes its slots "
+            "from the KV pool) — remove it and set Settings > Basalt > conversations at once (max-running) instead")
 
 
 def extra_settings(settings) -> dict:
@@ -201,6 +212,9 @@ def extra_settings(settings) -> dict:
     owned = [k for k in value if k in _OWNED_KEYS]
     if owned:
         raise ValueError(f"{EXTRA_FIELD}: {', '.join(owned)} is set by /model, not here")
+    gone = _removed(value)
+    if gone:
+        raise ValueError(f"{EXTRA_FIELD}: {gone}")
     return value
 
 
@@ -240,6 +254,9 @@ def model_defaults(pack) -> dict:
     owned = [k for k in values if k in _OWNED_KEYS]
     if owned:
         raise bad(f"{', '.join(owned)} is set by /model, not here")
+    gone = _removed(values)
+    if gone:
+        raise bad(gone)
     return values
 
 
@@ -537,6 +554,30 @@ def runtime_missing(root: Path) -> str | None:
             "nothing was started.")
 
 
+def python_too_old(root: Path) -> str | None:
+    """Why the install's .venv cannot run its server, or None. Basalt 0.7.0's `serve/server.py`
+    stops at once under Python 3.11 ("Python 3.12 or newer is required", #1259); the minimum is read
+    from that guard and the venv's version from its pyvenv.cfg, so an older install without the
+    guard is never refused and nothing is executed to find out."""
+    import re
+
+    try:
+        guard = re.search(r"sys\.version_info\s*<\s*\((\d+),\s*(\d+)\)",
+                          (root / "serve" / "server.py").read_text(encoding="utf-8", errors="replace"))
+        cfg = (root / ".venv" / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    have = re.search(r"^\s*version(?:_info)?\s*=\s*(\d+)\.(\d+)", cfg, re.MULTILINE)
+    if not guard or not have:
+        return None
+    need, got = (int(guard[1]), int(guard[2])), (int(have[1]), int(have[2]))
+    if got >= need:
+        return None
+    return (f"Basalt's server at {root} needs Python {need[0]}.{need[1]} or newer and its .venv is "
+            f"{got[0]}.{got[1]} — make the .venv again with Python {need[0]}.{need[1]}+ "
+            "(python -m venv .venv, then pip install -r requirements.txt); nothing was started.")
+
+
 def launch_plan(settings) -> tuple[list[str], Path, dict, str]:
     """(argv, cwd, the config that will run, host) for the next start, or BackendError naming
     what is missing. Pure apart from reading the install; spawns nothing."""
@@ -546,7 +587,7 @@ def launch_plan(settings) -> tuple[list[str], Path, dict, str]:
         raise BackendError(
             f"Basalt is not installed at {root} — unpack a release there or build it "
             f"({BASALT_REPO_URL}), make its .venv from requirements.txt, then set basalt_root to that folder.")
-    missing = runtime_missing(root)
+    missing = runtime_missing(root) or python_too_old(root)
     if missing:
         raise BackendError(missing)
     pack = basalt_pack(settings)
