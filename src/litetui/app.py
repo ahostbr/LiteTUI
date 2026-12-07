@@ -9781,6 +9781,8 @@ class LiteTUI(App):
                 backend_name=self.backend.name,
                 graded_thinking_models=self.settings.lmstudio_graded_thinking_models,
                 thinking_budget=TurnEngine.thinking_budget_for(self.settings, self.backend.name),
+                # The floor is CHAT ONLY (a compaction with a 25000-token hold would crawl) — see compact_request.
+                thinking_floor=TurnEngine.thinking_floor_for(self.settings, self.backend.name),
                 effort_scale=effort_scale,
             )
             # The chat template prints the effort in the FIRST lines of the prompt ("Reasoning Effort: 50"), so a request with a

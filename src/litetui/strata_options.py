@@ -321,6 +321,10 @@ OPTIONS: tuple[Opt, ...] = (
        choices=("start", "end")),
     _o("reasoning_budget_tokens", _V, ("key", "reasoning_budget_tokens"), "int", "Cap thinking (tokens)",
        "The most a request may think, in tokens: xhigh uses all of it, high 3/4, medium 1/2, low 1/4; the answer gets this much room on top (0 or blank: no cap).", lo=0),
+    _o("thinking_floor", _V, ("key", "thinking_floor"), "switch", "Thinking floor",
+       "The xCreate fix: hold the closing token until 25000 thinking tokens are in, so a reply cannot end before it has thought. "
+       "On = every Basalt chat request carries the floor; Off = carries none, over the server's own default; As configured = the server's default. "
+       "Chat turns only — a compaction with a floor would crawl. The answer gets the floor's room on top."),
     _o("reasoning_loop_recovery", _V, ("key", "reasoning_loop_recovery"), "choice", "Repeated-reasoning guard",
        "Detects a model repeating whole passages: off, stop (ends the reply) or recover.",
        choices=("off", "stop", "recover"), convert=(("off", False),)),

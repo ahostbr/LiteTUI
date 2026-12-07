@@ -155,6 +155,14 @@ _THINKING_BUDGET_SETTING = {"ninfer": "ninfer_thinking_budget", "strata": "strat
                             # T1355 (Ryan: "same as Strata"): the same model, one Settings number.
                             "basalt": "strata_reasoning_budget_tokens"}
 
+#: Backend -> the request key that FLOORS thinking (the xCreate fix: a reply closing before it has thought),
+#: and the switch that holds it. Basalt's 0.7.1 serve grew --reasoning-floor-tokens / the request's
+#: reasoning_floor_tokens for it; the other backends' servers do not know the key, so none get it.
+THINKING_FLOOR_KEY = {"basalt": "reasoning_floor_tokens"}
+_THINKING_FLOOR_SETTING = {"basalt": "strata_thinking_floor"}
+#: The floor xCreate fixed on: hold the end token until this many thinking tokens are in.
+XCREATE_THINKING_FLOOR_TOKENS = 25000
+
 
 #: Backends that get the thinking ROOM in max_tokens but not the budget key (T1355). Basalt 0.4.1's server
 #: (serve/service.py `run`, text-prompt path) caps the first pass at the request's budget and then takes that
@@ -172,6 +180,19 @@ def thinking_budget_for(settings, backend_name: str) -> int | None:
     name = _THINKING_BUDGET_SETTING.get(backend_name)
     value = getattr(settings, name, None) if name else None
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def thinking_floor_for(settings, backend_name: str) -> int | None:
+    """The per-request thinking floor for this backend's switch, or None when the switch is As configured.
+    "on" -> the xCreate floor; "off" -> 0, an explicit none that overrides a server default. The floor does
+    not follow the think level: it is the fix against closing early, whatever level asked for."""
+    name = _THINKING_FLOOR_SETTING.get(backend_name)
+    value = getattr(settings, name, None) if name else None
+    if value == "on":
+        return XCREATE_THINKING_FLOOR_TOKENS
+    if value == "off":
+        return 0
+    return None
 
 
 #: Strata and Xolotl follow the think level (T1318: Flash-Next overthinks on xhigh): the setting is the TOP budget
@@ -408,6 +429,7 @@ class TurnEngine:
         backend_name: str = "",
         graded_thinking_models: tuple[str, ...] | list[str] = (),
         thinking_budget: int | None = None,
+        thinking_floor: int | None = None,
         effort_scale=None,
     ) -> dict:
         """The request a normal streamed turn sends. `effort_scale`: the served model's
@@ -473,14 +495,27 @@ class TurnEngine:
         # is gated on the backend name (the same shape as the codex gate above).
         if backend_name == "ninfer":
             extra["return_progress"] = True
-        # Only a request that thinks: a non-thinking one gets no cap and no extra room.
+        # Only a request that thinks: a non-thinking one gets no cap, no floor and no extra room.
         budget_key = THINKING_BUDGET_KEY.get(backend_name)
-        if budget_key and thinking_budget and thinking_budget > 0 and request_thinks(extra):
-            # `level`: what the user chose, before the fold `_resolve_reasoning_effort` applied to the wire value.
-            budget = level_budget(backend_name, thinking_budget, level)
-            if backend_name not in _ROOM_WITHOUT_BUDGET_KEY:
+        floor_key = THINKING_FLOOR_KEY.get(backend_name)
+        thinks = request_thinks(extra)
+        # `level`: what the user chose, before the fold `_resolve_reasoning_effort` applied to the wire value.
+        budget = (level_budget(backend_name, thinking_budget, level)
+                  if budget_key and thinking_budget and thinking_budget > 0 and thinks else None)
+        # The floor is a HOLD, not a cap, and 0 is a choice (none even where the server defaults one), so it
+        # tests `is not None`, not `> 0`. It does not follow the think level: it is the fix against a reply
+        # closing before it has thought, whatever level asked for.
+        floor = (thinking_floor if floor_key and thinking_floor is not None and thinking_floor >= 0 and thinks
+                 else None)
+        if budget is not None or floor is not None:
+            if budget is not None and backend_name not in _ROOM_WITHOUT_BUDGET_KEY:
                 extra[budget_key] = int(budget)
-            kwargs["max_tokens"] = with_thinking_room(kwargs["max_tokens"], budget)
+            if floor is not None:
+                extra[floor_key] = int(floor)
+            # The room follows the BIGGER of the two: the serve side lifts a budget smaller than the floor up
+            # to the floor, so thinking can reach max(budget, floor) and the answer keeps its requested room.
+            # Adding both would over-book the context for a floor the budget already covers.
+            kwargs["max_tokens"] = with_thinking_room(kwargs["max_tokens"], max(budget or 0, floor or 0))
         if extra:
             kwargs["extra_body"] = extra
         return kwargs
@@ -490,6 +525,7 @@ class TurnEngine:
     #: compact_request(pinned_effort=...) default: use the effort the request itself resolved.
     UNPINNED = _UNPINNED
     thinking_budget_for = staticmethod(thinking_budget_for)
+    thinking_floor_for = staticmethod(thinking_floor_for)
 
     @staticmethod
     def max_tokens_hint(message: str) -> int | None:
@@ -553,6 +589,8 @@ class TurnEngine:
         # "prefill XX%" every other turn shows.
         if backend_name == "ninfer":
             extra_body["return_progress"] = True
+        # The xCreate floor is CHAT ONLY: compact_request takes no thinking_floor. A compaction is a short
+        # summary turn, and a 25000-token hold on every compaction would make the card crawl.
         # The engine ends thinking at the cap and goes on to the answer; a compaction that thinks to
         # max_tokens would otherwise die with no summary. Never 0: NInfer answers 400 to a value < 1.
         # `pinned_effort`: the cache-friendly compaction is re-pinned to the chat turn's effort by the caller,

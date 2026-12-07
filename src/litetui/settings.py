@@ -286,6 +286,11 @@ class Settings:
     #: --tail-role-token itself and keeps "start" on one without it. None = as the model's config.
     strata_effort_position: str | None = "end"
     strata_reasoning_budget_tokens: int | None = None
+    #: xCreate fix (Ryan 2026-12-07 "Thinking floor first"): "on"/"off" switch. On carries the
+    #: 25000-token thinking floor on every BASALT chat request (turn_engine.XCREATE_THINKING_FLOOR_TOKENS);
+    #: off carries 0, an explicit none over the server's own default; blank leaves the server's default.
+    #: Chat only — a compaction with a floor would crawl.
+    strata_thinking_floor: str | None = None
     strata_reasoning_loop_recovery: str | None = None
     strata_reasoning_close_retry: str | None = None
     strata_repeat_stop_tokens: int | None = None
