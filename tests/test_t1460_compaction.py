@@ -254,6 +254,18 @@ def test_chunk_head_oversized_message_is_its_own_slice():
     assert chunks[1] == [head[1], head[2]]
 
 
+def test_wire_estimator_counts_tool_arguments():
+    m = {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "1", "name": "write",
+                         "arguments": json.dumps({"path": "a.py", "content": "z" * 4000})}]}
+    assert LiteTUI._msg_wire_chars(m) >= 4000
+    msgs = [user("x" * 4000), m, user("y" * 100)]
+    # The tail walk must SEE the big write call, not skip it as content-less:
+    # ~25 + ~1025 wire tokens reach the 1000 budget AT the write message, so
+    # the walk stops with start == 1. Content-only would miss it (start == 0).
+    assert LiteTUI._tail_token_start(msgs, 1000) == 1
+
+
 def test_chunk_head_empty():
     assert LiteTUI._chunk_head([], 1000) == []
 

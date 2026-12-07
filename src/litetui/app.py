@@ -10650,6 +10650,29 @@ class LiteTUI(App):
         return total
 
     @staticmethod
+    def _msg_wire_chars(m: dict) -> int:
+        """T1460: _msg_chars PLUS the tool-call arguments — the wire carries
+        them and _msg_chars counts content only. A write call holding a 50 KB
+        file is 50 KB of prompt; leaving it out sized the verbatim tail ~6x too
+        small on tool-heavy histories (measured on the 17:56 replay: content
+        estimate 22K vs ~130K wire). The meter itself keeps _msg_chars; only
+        the TAIL and CHUNK sizings need the wire figure."""
+        total = LiteTUI._msg_chars([m])
+        for tc in (m.get("tool_calls") or []):
+            if not isinstance(tc, dict):
+                continue
+            fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+            args = tc.get("arguments")
+            if args is None:
+                args = fn.get("arguments")
+            if isinstance(args, str):
+                total += len(args)
+            elif args is not None:
+                total += len(json.dumps(args, ensure_ascii=False))
+            total += len(str(tc.get("name") or fn.get("name") or ""))
+        return total
+
+    @staticmethod
     def _tail_boundary(msgs: list[dict], start: int, end: int) -> int | None:
         """The largest index <= start whose slice msgs[index:end] opens at a
         COMPLETE tool boundary: never at a tool result, never leaving a tool
@@ -10689,17 +10712,17 @@ class LiteTUI(App):
 
     @staticmethod
     def _tail_token_start(msgs: list[dict], tokens: int) -> int:
-        """T1460: where a ~tokens-sized verbatim tail begins, by the same
-        chars/4 estimate the context meter uses (Pi's keepRecentTokens walk).
-        The result is a STARTING POINT: _tail_boundary still snaps it back to
-        a complete tool boundary, so the cut never separates a tool call from
-        its results and never lands on a tool result itself."""
+        """T1460: where a ~tokens-sized verbatim tail begins, by the chars/4
+        WIRE estimate — content plus tool-call arguments (Pi's keepRecentTokens
+        walk). The result is a STARTING POINT: _tail_boundary still snaps it
+        back to a complete tool boundary, so the cut never separates a tool
+        call from its results and never lands on a tool result itself."""
         if tokens <= 0:
             return len(msgs)
         budget, start = 0, len(msgs)
         while start > 0 and budget < tokens:
             start -= 1
-            budget += (LiteTUI._msg_chars([msgs[start]]) + 3) // 4
+            budget += (LiteTUI._msg_wire_chars(msgs[start]) + 3) // 4
         return start
 
     @staticmethod
@@ -10913,7 +10936,7 @@ class LiteTUI(App):
         while lo < n:
             hi, tok = lo, 0
             while hi < n:
-                m_tok = (LiteTUI._msg_chars([head[hi]]) + 3) // 4
+                m_tok = (LiteTUI._msg_wire_chars(head[hi]) + 3) // 4
                 if hi > lo and tok + m_tok > budget:
                     break
                 tok += m_tok
@@ -11410,7 +11433,7 @@ class LiteTUI(App):
         # 2026-12-07). When the slice to summarise is estimated over the chunk
         # budget, the head is split into slices, each summarised by one short
         # request, and the round loop below merges them through STEP 1.
-        head_tokens = (self._msg_chars(head_for_summary) + 3) // 4
+        head_tokens = (sum(self._msg_wire_chars(m) for m in head_for_summary) + 3) // 4
         chunk_budget = getattr(self.settings, "compact_chunk_tokens", 0)
         if chunk_budget > 0 and self.ctx_max:
             # A chunk must still leave room for its own request: half the window.
