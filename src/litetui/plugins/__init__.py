@@ -89,6 +89,9 @@ PLUGIN_LOAD_ORDER: tuple[str, ...] = (
     "litetui.plugins.goal_loop_plugin",
     "litetui.plugins.glassbox_plugin",
     "litetui.plugins.egress_plugin",   # T1418: /egress status | test | refresh
+    # Appended LAST so no existing tool's relative offer order moves: T1461
+    # gpu_job — one GPU command behind an always-ask human door.
+    "litetui.plugins.gpu_job_plugin",
 )
 
 # Module-level criticality, for failures that happen BEFORE a manifest exists

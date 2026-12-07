@@ -1522,6 +1522,21 @@ STUDIO_POLICY = ToolPolicy(
     "Inspect or generate with local studio applications",
     classify_args=classify_studio,
 )
+#: T1461 gpu_job: ONE GPU-heavy command with the agent's own engine suspended.
+#: Deliberately NOT confirm_always: _execute_tool's standard door judges this
+#: under the seat's own profile, where interactive and autonomous must stay
+#: QUIET — the tool's own enriched door (plugins/gpu_job_plugin.py) asks the
+#: human in every mode EXCEPT strict, where PROCESS_EXECUTION is in the
+#: profile's confirm set and the standard door already asks. Ryan's hard rule
+#: (no VRAM load without an explicit yes for that specific load) is enforced
+#: by that tool-side door under a forced INTERACTIVE judgment, never left to
+#: the profile — autonomous's empty confirm set is exactly the "auto-approve"
+#: mode that must not skip it.
+GPU_JOB_POLICY = ToolPolicy(
+    frozenset({PROCESS_EXECUTION}),
+    "Run one GPU job command with the agent's own engine suspended; the tool itself asks the human first",
+    confirm_always=False,
+)
 LISTEN_POLICY = ToolPolicy(
     frozenset({READ_ONLY}),
     "Listen to audio with the local Qwen2-Audio model",
