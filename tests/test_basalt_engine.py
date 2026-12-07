@@ -131,7 +131,7 @@ def test_with_nothing_set_the_config_is_one_model_on_loopback_with_litetuis_defa
     assert eng.run_config(settings, pack, 8091) == {
         "version": 2,
         "models": [{"model": str(pack), "alias": "Qwen3.8-FN-IQ3_S", "max-context": 131072, "kv": "int8",
-                    "conversation-cache-mib": 8192}],
+                    "conversation-cache-mib": 8192, "max-running": 4}],
         "server": {"host": "127.0.0.1", "port": 8091, "image-remote-only": True},
     }
 

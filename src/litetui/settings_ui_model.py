@@ -175,7 +175,7 @@ FIELD_DESCRIPTIONS = {
     "basalt_kv": "How the KV cache is stored: fp16, int8, q4_0 or k8v4. Blank is int8 above 8,192 tokens of context (always int8 for Inkling 2, which also takes fp8).",
     "basalt_vram_reserve_mib": "VRAM Basalt leaves free for other programs; the expert cache gets the rest. Blank is Basalt's 700.",
     "basalt_expert_cache": "Experts kept in VRAM: auto fills the card down to the VRAM reserve, a number fixes the count. Smaller = less VRAM, slower replies.",
-    "basalt_max_running": "Conversations Basalt runs and keeps on the card at once (max-running, 1-64); blank is the model's most. Fewer = less VRAM, no parallel requests past the number.",
+    "basalt_max_running": "Conversations Basalt runs and keeps on the card at once (max-running, 1-64); blank is 4, as LM Studio. Fewer = less VRAM, no parallel requests past the number.",
     "basalt_conversation_cache_mib": "RAM for parked conversations, so a side request does not cost the main one its cache. Blank is 8,192.",
     "basalt_spec": "Longest draft window, in tokens (Basalt's spec). Blank is Basalt's 8; 0 or 1 turns drafting off (slower replies).",
     "basalt_vision": "Image input: off, dynamic (inside the engine, no VRAM at rest) or cpu (slow). Blank is dynamic when the pack has an image projector, else off.",

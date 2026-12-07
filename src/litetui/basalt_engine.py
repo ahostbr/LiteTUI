@@ -176,6 +176,10 @@ DEFAULT_CONVERSATION_CACHE_MIB = 8192
 #: Qwen4 and Ektome; each conversation kept on the card holds its KV there (2026-12-05: about 104 MiB per Ektome
 #: picture conversation, 24.0 GB at 1 vs 31.5 GB at 64 over 200 pictures).
 MAX_RUNNING_LIMIT = 64
+#: What LiteTUI starts Basalt with when the setting is blank (Ryan 2026-12-07: "lmstudio uses 4 by default set it to
+#: 4 by default changeable still by end users in settings page"). Before this a blank setting sent no max-running,
+#: and the seat's 500K-context Qwen4 server came up with one slot, so local subagent fan-out queued one by one.
+DEFAULT_MAX_RUNNING = 4
 #: The free-text field: a JSON object of further Basalt settings for the model's entry.
 EXTRA_FIELD = "basalt_extra_settings"
 #: Settings that change what the model writes (docs/precision: "lossy routing flags"). Ryan
@@ -464,8 +468,7 @@ def run_config(settings, pack: Path, port: int) -> dict:
     if spec is not None:
         model["spec"] = spec
     running = getattr(settings, "basalt_max_running", None)
-    if running is not None:
-        model["max-running"] = running
+    model["max-running"] = DEFAULT_MAX_RUNNING if running is None else running
     vision = effective_vision(settings, pack)
     if vision:
         model["vision"] = vision
