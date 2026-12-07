@@ -233,7 +233,12 @@ def test_the_request_is_marked_and_keeps_litetuis_store_step_then_the_summary():
     assert text.startswith(COMPACT_MARKER) and COMPACT_MARKER in APPEND
     assert "STEP 1" in text and "soul.md" in text and "memory.md" in text and "handoff.md" in text
     assert text.index("STEP 1") < text.index("STEP 2")
-    assert "Cover: what the user is trying to achieve" in text and text.endswith("focus on the parser")
+    # T1460 contract change: STEP 2 is now the structured summary (Pi's format —
+    # ## Goal ... ## Critical Context + the file-list blocks), so the old
+    # freeform "Cover: ..." sentence is gone. The shape is pinned instead.
+    assert "## Goal" in text and "## Critical Context" in text
+    assert "<read-files>" in text and "<modified-files>" in text
+    assert text.endswith("focus on the parser")
     assert "Use no tools" not in text
 
 

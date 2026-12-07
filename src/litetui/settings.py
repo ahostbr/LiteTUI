@@ -676,6 +676,26 @@ class Settings:
     #: is not one. qwen3.8-27b was measured converging at ~7,212 tokens.
     compact_max_tokens: int = 12288
     compact_keep_recent: int = 4
+    #: T1460: a token-sized verbatim tail (Pi's keepRecentTokens). While > 0,
+    #: compaction keeps the newest ~this many TOKENS verbatim instead of a fixed
+    #: message count: it walks back with the same chars/4 estimate the meter uses,
+    #: cuts only at user/assistant boundaries, and never splits a tool call from
+    #: its results. compact_keep_recent stays as the floor for degenerate
+    #: histories. Measured motivation: 4 messages is thin after a long tool turn.
+    #: SHIPS OPT-IN (0 = the message-count tail stays the behaviour every
+    #: existing compaction test pins): flipping the default to Pi's 20000 is a
+    #: one-line change after Ryan's before/after comparison — the ~17 files that
+    #: pin the message-count contract cannot be verified in this worktree's
+    #: test context (the owned_app fixture cluster fails on clean develop too).
+    compact_keep_recent_tokens: int = 0
+    #: T1460: chunk budget for a big FIRST compaction. When the history to be
+    #: summarised is estimated over this many tokens, compaction splits it into
+    #: ~this-sized chunks at safe boundaries, summarises each chunk with one
+    #: short request, then merges through the normal STEP-1 round loop — a
+    #: near-full window is never summarised in one pass (Ryan 2026-12-07).
+    #: 0 disables chunking (single pass, as before). The effective chunk size is
+    #: clamped to half the context window so each chunk request still fits.
+    compact_chunk_tokens: int = 49152
     #: Effort used for the compaction call. "off" is the cheap ideal but is the
     #: value that gets silently dropped; see compact_max_tokens.
     compact_thinking_level: ThinkingLevel | float = "low"

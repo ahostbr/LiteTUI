@@ -170,7 +170,10 @@ def _cmd_help(app, name: str, arg: str) -> None:
         "/loop            the loop panel; /loop <15m> <p> adds one\n"
         "/calendar /cal   the month; click a day to view, add or edit its jobs\n"
         "/compact [hint]  summarise older messages, keep the last "
-        f"{app.settings.compact_keep_recent}\n"
+        + (f"~{app.settings.compact_keep_recent_tokens} tokens"
+           if getattr(app.settings, "compact_keep_recent_tokens", 0)
+           else f"{app.settings.compact_keep_recent} messages")
+        + "\n"
         "/convos          list saved conversations\n"
         "/resume <n|id>   load a saved conversation (id = uuid prefix)\n"
         "/reconnect       reconnect   |   /quit  exit\n"

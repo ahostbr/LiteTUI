@@ -613,6 +613,37 @@ def _context_exceeded(e: BaseException) -> bool:
     return code == "context_length_exceeded"
 
 
+#: T1460: the marker _compact_body prepends to a compaction summary. The
+#: previous-summary extractor keys on it, so the pair construction and the
+#: extractor MUST agree — one constant, both users.
+SUMMARY_MARKER = "[Summary of earlier conversation, which has been compacted away]"
+
+#: T1460: the per-slice request prompt for chunked map-reduce compaction. Each
+#: slice request is one short call, far from the window; this is what it must
+#: capture, because the slice summary is all the merge pass will see of it.
+SLICE_PROMPT = (
+    "You are summarising ONE SLICE of a long conversation that is being compacted. "
+    "The slice below is raw history text. Capture everything a successor would need, "
+    "because this summary is all it will ever see of this slice:\n"
+    "- the task and the state of work at this point\n"
+    "- decisions made and the reasons, and whose call each was\n"
+    "- exact paths, names, numbers, commands, identifiers\n"
+    "- what was tried and the result; what is open or owed\n"
+    "- corrections given, and the reason for each\n"
+    "Plain text or short markdown. No preamble, no continuation of the work. If the "
+    "slice opens with a previous compaction summary, carry it forward inside yours."
+)
+
+#: T1460: what stands in for the raw head in a chunked merge request — in chunk
+#: mode the raw history never goes in a request; that is the entire point.
+CHUNK_CONTEXT_PREFIX = (
+    "[The history being compacted is larger than one safe summarisation pass, so it "
+    "was split into slices and each slice was summarised separately. The slice "
+    "summaries below are, in order, your only view of that history. Merge them into "
+    "the structured summary you are asked for.]"
+)
+
+
 def _decode_rate(timings: object) -> float | None:
     """The engine's own decode rate, when the chunk carries one (T806).
 
@@ -9684,6 +9715,11 @@ class LiteTUI(App):
         final_turn_tps_source: str | None = None
         terminal_widget: AssistantMessage | None = None
         compact_due = False
+        # T1460 (Pi): ONE compact-and-retry recovery per turn — the overflow,
+        # guard-clamped-length and early-length doors all share this latch, so a
+        # turn that recovers twice ends through the ordinary error path instead
+        # of ping-ponging with the window.
+        overflow_recovered = False
         self_compact_request = None
         stopped_early = False
         native_loop = hasattr(self.backend, "app_server")
@@ -9883,11 +9919,13 @@ class LiteTUI(App):
                 if await retry_failed_request(e):
                     continue
                 if (_iteration and _context_exceeded(e) and not self._stop_requested
-                        and not native_loop):
+                        and not native_loop and not overflow_recovered):
                     # Mid-turn, the last round's tool results took the next request past the engine's window (seen
                     # 2026-11-08: 79% -> four 28k-char reads in one round -> "prompt exceeds Engine max_context", turn lost
                     # at 104k of 131k, below the 80% threshold). The engine's refusal is the evidence, nothing is estimated:
                     # leave through the same door as the in-turn pause, compact, and resume this turn.
+                    # T1460: the recovery is ONE per turn — a second overflow in the same turn falls through to the
+                    # error path below instead of compacting again.
                     self._clear_retry_wait()
                     self._elapsed.stop_body()
                     self._thinking_done()
@@ -9896,6 +9934,7 @@ class LiteTUI(App):
                     except Exception:  # noqa: BLE001 - an empty bubble left behind is cosmetic
                         pass
                     self._compact_forced = True
+                    overflow_recovered = True
                     compact_due = True
                     break
                 runtime_log.record(
@@ -10228,6 +10267,31 @@ class LiteTUI(App):
 
             if guard_clamped and finish_reason == "length" and not self._stop_requested:
                 guard_cut = True  # the clamp is what ended this reply
+            elif (finish_reason == "length" and not self._stop_requested and not native_loop
+                    and not overflow_recovered and not tool_acc
+                    and self.ctx_used and self.ctx_max
+                    and self.ctx_used * 100 >= self.ctx_max * self.settings.autocompact_at_percent):
+                # T1460 (Pi): an EARLY length stop under context pressure is a
+                # compact-and-retry recovery — the window squeezed the reply, so
+                # compact once and let the wake ping resume. ONE per turn, the
+                # same latch as the overflow and guard doors. Length WITH tool
+                # calls is not recovery (Pi: those follow the ordinary tool
+                # scheduler); no pressure evidence is not recovery either (a
+                # plain max_tokens cut on a half-empty window would compact for
+                # nothing).
+                self._system("[context pressure: the reply was cut at the length "
+                             "limit — compacting once, then resuming]")
+                self._clear_retry_wait()
+                self._elapsed.stop_body()
+                self._thinking_done()
+                try:
+                    widget.remove()
+                except Exception:  # noqa: BLE001 - an empty bubble left behind is cosmetic
+                    pass
+                self._compact_forced = True
+                overflow_recovered = True
+                compact_due = True
+                break
             if guard_cut:
                 for msg in tool_msgs.values():
                     self._tool_end(msg)
@@ -10341,7 +10405,10 @@ class LiteTUI(App):
                     stopped=True,
                 )
                 carried = self._guard_prompt_estimate(self._request_messages(), kwargs.get("tools"))
-                if self._guard_stop(carried, first=False):
+                # T1460: the shared once-per-turn recovery latch — a guard stop
+                # after this turn already recovered ends the turn here.
+                if not overflow_recovered and self._guard_stop(carried, first=False):
+                    overflow_recovered = True
                     compact_due = True
                     break
                 self._emit_turn_end("error", final_turn_tps, final_turn_tps_source,
@@ -10583,17 +10650,20 @@ class LiteTUI(App):
         return total
 
     @staticmethod
-    def _safe_tail(msgs: list[dict], want: int) -> list[dict]:
-        """Keep at least want messages, backing up to a complete tool boundary."""
-        if want <= 0:
-            return []
-        start = max(0, len(msgs) - want)
-        for index in range(start, -1, -1):
+    def _tail_boundary(msgs: list[dict], start: int, end: int) -> int | None:
+        """The largest index <= start whose slice msgs[index:end] opens at a
+        COMPLETE tool boundary: never at a tool result, never leaving a tool
+        call inside the slice without its answers. None when none qualifies
+        (a malformed/incomplete history cannot provide a safe verbatim suffix).
+
+        T1460: extracted from _safe_tail's scan so the token-sized tail and the
+        chunker share ONE boundary rule instead of drifting apart."""
+        for index in range(min(start, end - 1), -1, -1):
             if msgs[index].get("role") == "tool":
                 continue
             pending = set()
             valid = True
-            for msg in msgs[index:]:
+            for msg in msgs[index:end]:
                 if msg.get("role") == "tool":
                     call_id = msg.get("tool_call_id")
                     if call_id not in pending:
@@ -10606,9 +10676,251 @@ class LiteTUI(App):
                         break
                     pending.update(tc.get("id") for tc in msg.get("tool_calls", []))
             if valid and not pending:
-                return msgs[index:]
-        # Malformed/incomplete histories cannot provide a safe verbatim suffix.
-        return []
+                return index
+        return None
+
+    @staticmethod
+    def _safe_tail(msgs: list[dict], want: int) -> list[dict]:
+        """Keep at least want messages, backing up to a complete tool boundary."""
+        if want <= 0:
+            return []
+        index = LiteTUI._tail_boundary(msgs, max(0, len(msgs) - want), len(msgs))
+        return msgs[index:] if index is not None else []
+
+    @staticmethod
+    def _tail_token_start(msgs: list[dict], tokens: int) -> int:
+        """T1460: where a ~tokens-sized verbatim tail begins, by the same
+        chars/4 estimate the context meter uses (Pi's keepRecentTokens walk).
+        The result is a STARTING POINT: _tail_boundary still snaps it back to
+        a complete tool boundary, so the cut never separates a tool call from
+        its results and never lands on a tool result itself."""
+        if tokens <= 0:
+            return len(msgs)
+        budget, start = 0, len(msgs)
+        while start > 0 and budget < tokens:
+            start -= 1
+            budget += (LiteTUI._msg_chars([msgs[start]]) + 3) // 4
+        return start
+
+    @staticmethod
+    def _safe_tail_tokens(msgs: list[dict], tokens: int, floor_messages: int = 0) -> list[dict]:
+        """T1460: the newest ~tokens verbatim, cut only at complete tool
+        boundaries; floor_messages is the old message-count floor — never keep
+        fewer messages than that when the token budget would cut shallower.
+        tokens <= 0 falls back to the message-count tail (old behaviour)."""
+        if tokens <= 0:
+            return LiteTUI._safe_tail(msgs, floor_messages)
+        tail: list[dict] = []
+        index = LiteTUI._tail_boundary(msgs, LiteTUI._tail_token_start(msgs, tokens), len(msgs))
+        if index is not None:
+            tail = msgs[index:]
+        if floor_messages > 0 and len(tail) < floor_messages:
+            fatter = LiteTUI._safe_tail(msgs, floor_messages)
+            if len(fatter) > len(tail):
+                tail = fatter
+        return tail
+
+    # ── T1460 compaction helpers ───────────────────────────────────────────
+    # (module constants SUMMARY_MARKER / SLICE_PROMPT / CHUNK_CONTEXT_PREFIX
+    #  live near _context_exceeded.)
+
+    #: Tools whose file paths feed the cumulative <read-files> list.
+    _FILE_TOOLS_READ = frozenset({"read", "view_image"})
+    #: Tools whose file paths feed the cumulative <modified-files> list.
+    _FILE_TOOLS_WRITE = frozenset({"write", "edit"})
+
+    @staticmethod
+    def _previous_summary_text(body: list[dict]) -> str | None:
+        """T1460: the summary a previous compaction prepended, if the history
+        still opens with it. The rebuilt shape is [system?] + pair + tail, so
+        the pair is body[0..1]. Appended blocks are cut away: the live store is
+        re-injected fresh by the prompt, but a pre-compaction handoff INSIDE
+        the summary text is kept — it is resume instruction, and the carry
+        label puts it in Next Steps."""
+        if not body or body[0].get("role") != "user":
+            return None
+        content = body[0].get("content")
+        if not isinstance(content, str) or not content.startswith(SUMMARY_MARKER):
+            return None
+        text = content[len(SUMMARY_MARKER):]
+        at = text.find("\n\n[Your store as it is on disk now]")
+        if at != -1:
+            text = text[:at]
+        return text.strip() or None
+
+    @staticmethod
+    def _strip_summary_pair(head: list[dict]) -> list[dict]:
+        """The head without its leading summary pair: the previous summary is
+        carried as explicit context, not re-fed as conversation (Pi passes
+        previousSummary separately). The boilerplate acknowledgement reply
+        goes with it; anything else assistant-shaped stays."""
+        if not head or head[0].get("role") != "user":
+            return head
+        content = head[0].get("content")
+        if not isinstance(content, str) or not content.startswith(SUMMARY_MARKER):
+            return head
+        rest = head[1:]
+        if (rest and rest[0].get("role") == "assistant" and not rest[0].get("tool_calls")
+                and isinstance(rest[0].get("content"), str)
+                and rest[0]["content"].startswith("Understood")):
+            return rest[1:]
+        return rest
+
+    @staticmethod
+    def _file_lists_from_text(text: str) -> tuple[list[str], list[str]]:
+        """Parse <read-files>/<modified-files> blocks out of a summary."""
+        read: list[str] = []
+        modified: list[str] = []
+        for tag, bucket in (("read-files", read), ("modified-files", modified)):
+            m = re.search(rf"<{tag}>\s*(.*?)\s*</{tag}>", text, re.DOTALL)
+            if m:
+                for line in m.group(1).splitlines():
+                    line = line.strip()
+                    if line and line not in bucket:
+                        bucket.append(line)
+        return read, modified
+
+    @staticmethod
+    def _file_ops_in(msgs: list[dict]) -> tuple[list[str], list[str]]:
+        """File paths touched by the tool calls in a slice of history: reads go
+        to <read-files>, writes/edits to <modified-files> (Pi's fileOps split).
+        Handles both tool-call shapes the conversation holds (flat, and the
+        nested OpenAI function shape)."""
+        read: list[str] = []
+        modified: list[str] = []
+        for msg in msgs:
+            for tc in (msg.get("tool_calls") or []):
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                name = str(tc.get("name") or fn.get("name") or "")
+                args_raw = tc.get("arguments")
+                if args_raw is None:
+                    args_raw = fn.get("arguments")
+                if isinstance(args_raw, str):
+                    try:
+                        args = json.loads(args_raw)
+                    except Exception:  # noqa: BLE001 - an unparseable call is skipped, not fatal
+                        args = {}
+                elif isinstance(args_raw, dict):
+                    args = args_raw
+                else:
+                    args = {}
+                path = args.get("path") or args.get("file_path") or args.get("filename")
+                if not isinstance(path, str) or not path.strip():
+                    continue
+                path = path.strip()
+                if name in LiteTUI._FILE_TOOLS_READ:
+                    bucket = read
+                elif name in LiteTUI._FILE_TOOLS_WRITE:
+                    bucket = modified
+                else:
+                    continue
+                if path not in bucket:
+                    bucket.append(path)
+        return read, modified
+
+    @staticmethod
+    def _merge_paths(*lists: list[str]) -> list[str]:
+        """Ordered union: carried paths first (oldest), then this pass's."""
+        out: list[str] = []
+        for lst in lists:
+            for p in lst:
+                if p not in out:
+                    out.append(p)
+        return out
+
+    @staticmethod
+    def _file_tag_block(read: list[str], modified: list[str]) -> str:
+        blocks = []
+        if read:
+            blocks.append("<read-files>\n" + "\n".join(read) + "\n</read-files>")
+        if modified:
+            blocks.append("<modified-files>\n" + "\n".join(modified) + "\n</modified-files>")
+        return "\n\n".join(blocks)
+
+    @staticmethod
+    def _with_file_blocks(summary: str, read: list[str], modified: list[str]) -> str:
+        """T1460 guarantee: the summary ENDS WITH both file blocks, carrying
+        every path computed this pass even if the model dropped some or all of
+        the blocks. The model's own lines are kept and unioned (model first)."""
+        m_read, m_modified = LiteTUI._file_lists_from_text(summary)
+        full_read = LiteTUI._merge_paths(m_read, read)
+        full_modified = LiteTUI._merge_paths(m_modified, modified)
+        summary = re.sub(r"<read-files>.*?</read-files>", "", summary, flags=re.DOTALL)
+        summary = re.sub(r"<modified-files>.*?</modified-files>", "", summary, flags=re.DOTALL)
+        summary = summary.rstrip()
+        block = LiteTUI._file_tag_block(full_read, full_modified)
+        if block:
+            summary = (summary + "\n\n" + block) if summary else block
+        return summary
+
+    @staticmethod
+    def _serialize_slice(msgs: list[dict], result_cap: int = 2000,
+                         args_cap: int = 300) -> str:
+        """T1460: raw history -> text for a slice request (Pi's
+        serializeConversation): [User]/[Assistant]/[Tool result] lines, tool
+        results capped, tool-call arguments abbreviated, thinking OMITTED (Pi
+        omits it for the same reason: replayed reasoning is often not what the
+        model live-attended, and it can double the request size). Slices are
+        TEXT for the summariser, not wire messages — the verbatim tail keeps
+        the strict pairing rule where pairing actually matters."""
+        out: list[str] = []
+        for m in msgs:
+            role = m.get("role")
+            if role == "system":
+                continue
+            content = m.get("content")
+            if isinstance(content, list):
+                content = " ".join(p.get("text", "") for p in content
+                                   if isinstance(p, dict) and p.get("text"))
+            content = str(content or "")
+            if role == "user":
+                out.append(f"[User]: {content}")
+            elif role == "assistant":
+                if content.strip():
+                    out.append(f"[Assistant]: {content}")
+                for tc in (m.get("tool_calls") or []):
+                    if not isinstance(tc, dict):
+                        continue
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    name = str(tc.get("name") or fn.get("name") or "?")
+                    args_raw = tc.get("arguments")
+                    if args_raw is None:
+                        args_raw = fn.get("arguments")
+                    if not isinstance(args_raw, str):
+                        args_raw = json.dumps(args_raw, ensure_ascii=False) if args_raw else ""
+                    if len(args_raw) > args_cap:
+                        args_raw = args_raw[:args_cap] + " ...[arguments truncated]"
+                    out.append(f"[Assistant tool calls]: {name}({args_raw})")
+            elif role == "tool":
+                if len(content) > result_cap:
+                    content = (content[:result_cap]
+                               + f" ...[tool result truncated, {len(content) - result_cap:,} chars]")
+                out.append(f"[Tool result]: {content}")
+        return "\n".join(out)
+
+    @staticmethod
+    def _chunk_head(head: list[dict], budget: int) -> list[list[dict]]:
+        """T1460: split the history to summarise into ~budget-token slices.
+        Cuts are at MESSAGE boundaries and a message is never split; an
+        oversized single message becomes its own slice. Slices are serialised
+        to TEXT for the summariser (_serialize_slice), so the tail's strict
+        tool-pair snapping is not needed here — a slice boundary between a
+        tool call and its result reads fine as text."""
+        chunks: list[list[dict]] = []
+        lo, n = 0, len(head)
+        while lo < n:
+            hi, tok = lo, 0
+            while hi < n:
+                m_tok = (LiteTUI._msg_chars([head[hi]]) + 3) // 4
+                if hi > lo and tok + m_tok > budget:
+                    break
+                tok += m_tok
+                hi += 1
+            chunks.append(head[lo:hi])
+            lo = hi
+        return chunks
 
     def _deliver_queued_input(self) -> bool:
         """Hand queued messages to the model at a ROUND boundary, mid-turn.
@@ -11058,7 +11370,14 @@ class LiteTUI(App):
             self._emit_compaction("too_short", kept_recent=len(body))
             return
 
-        tail = self._safe_tail(body, self.settings.compact_keep_recent)
+        # T1460: a token-sized verbatim tail (Pi keepRecentTokens) — the newest
+        # ~compact_keep_recent_tokens, cut only at complete tool boundaries. The
+        # message count stays as the floor for degenerate histories. The getattr
+        # default 0: a settings fake without the key keeps the old behaviour.
+        tail = self._safe_tail_tokens(
+            body,
+            getattr(self.settings, "compact_keep_recent_tokens", 0),
+            self.settings.compact_keep_recent)
         head = body[: len(body) - len(tail)] if tail else body
         if not head:
             self._system("Nothing to compact — everything is already recent.")
@@ -11071,6 +11390,32 @@ class LiteTUI(App):
                                   tokens_before_exact=self.ctx_used is not None,
                                   kept_recent=len(tail))
             return
+
+        # T1460 rolling summary: the previous compaction's pair sits at the FRONT
+        # of the body (the rebuilt shape is [system?] + pair + tail), so the head
+        # is the NEWLY AGED slice only. The pair is pulled out and carried as
+        # explicit previous-summary context (Pi passes previousSummary separately
+        # instead of re-feeding it as conversation), so a pass never re-summarises
+        # the original window.
+        prev_summary = self._previous_summary_text(body)
+        head_for_summary = self._strip_summary_pair(head) if prev_summary else head
+        # T1460 cumulative file lists: carried from the previous summary's tags
+        # plus every read/write/edit path in the slice being summarised now.
+        carried_read, carried_modified = (self._file_lists_from_text(prev_summary)
+                                          if prev_summary else ([], []))
+        pass_read, pass_modified = self._file_ops_in(head_for_summary)
+        files_read = self._merge_paths(carried_read, pass_read)
+        files_modified = self._merge_paths(carried_modified, pass_modified)
+        # T1460: a near-full window is never summarised in one pass (Ryan
+        # 2026-12-07). When the slice to summarise is estimated over the chunk
+        # budget, the head is split into slices, each summarised by one short
+        # request, and the round loop below merges them through STEP 1.
+        head_tokens = (self._msg_chars(head_for_summary) + 3) // 4
+        chunk_budget = getattr(self.settings, "compact_chunk_tokens", 0)
+        if chunk_budget > 0 and self.ctx_max:
+            # A chunk must still leave room for its own request: half the window.
+            chunk_budget = min(chunk_budget, max(8192, self.ctx_max // 2))
+        chunked = chunk_budget > 0 and head_tokens > chunk_budget
 
         compact_prompt = self._ordinary_prompt_text("compact", fresh=True)
         compact_started = time.perf_counter()
@@ -11085,9 +11430,12 @@ class LiteTUI(App):
         owner_retried = False
         owner_first_summary = ""
         owner_retry_gated = False  # the gate has run on the retry's result
+        tail_tokens = (self._msg_chars(tail) + 3) // 4
         card = CompactionCard(
             plan=(f"{len(head)} messages \u2192 summary \u00b7 keeping the "
-                  f"last {len(tail)} verbatim \u00b7 {before_chars:,} chars before"),
+                  f"last {len(tail)} (~{tail_tokens:,} tokens) verbatim"
+                  + (" \u00b7 chunked map-reduce" if chunked else "")
+                  + f" \u00b7 {before_chars:,} chars before"),
             prompt_text=compact_text + (f"\n\n{extra}" if extra else ""),
             auto=auto,
         )
@@ -11102,37 +11450,65 @@ class LiteTUI(App):
         self._elapsed.ensure_running()
         self._scroll_down()
 
-        ask = list(head) + [
-            {"role": "user", "content": compact_text + (f"\n\n{extra}" if extra else "")}
-        ]
-        if system:
-            # Merge the live store in, so it can see what memory.md already
-            # holds and update rather than duplicate.
-            block = appsvc.store_block(self, live=True)
-            ask.insert(0, {**system, "content": system.get("content", "") + block})
-        # NInfer prefix cache (Ryan 2026-11-08): the request above has a different system text (the live store appended),
-        # no tail and a different tools array, so the server re-read the whole 83k-token prompt from zero (~6 min, 0 reused,
-        # while turns that reuse the prefix take 3 s). Send the conversation EXACTLY as the last turn did, the same tools
-        # array, and put everything compaction adds in ONE final user message; only that message is new to the server.
-        compact_tools = None
-        head_only_ask = ask  # the request without the cache-friendly full prefix: the fallback when the window is already full
-        if self._prefix_cache_backend() and getattr(self, "_last_chat_tools", None) is not None:
-            try:
-                prefix = self._request_messages()
-            except Exception:
-                prefix = None  # scoped-guidance error and the like: keep the old request
-            if prefix:
-                live_block = appsvc.store_block(self, live=True) if system else ""
-                ask = prefix + [{"role": "user", "content": (
-                    compact_text + (f"\n\n{extra}" if extra else "")
-                    + f"\n\nThe last {len(tail)} messages stay verbatim after your summary: summarize only what came before them."
-                    + (f"\n\n{live_block}" if live_block else ""))}]
-                compact_tools = self._last_chat_tools
+        # T1460: the compaction prompt carries the rolling context — the
+        # previous summary to merge (if any) and the carried file lists. In
+        # chunk mode the raw head NEVER goes in a request: slice summaries
+        # stand in for it (the chunk phase after the readiness check fills the
+        # context message in).
+        prompt_content = compact_text + (f"\n\n{extra}" if extra else "")
+        if prev_summary:
+            prompt_content += (
+                "\n\n[Previous summary — carried from the last compaction (a "
+                "pre-compaction handoff inside it belongs in Next Steps). Merge "
+                "it into your structured summary: fold its Goal, decisions, "
+                "paths, numbers and open items into the sections, dropping "
+                "nothing.]\n" + prev_summary)
+        if files_read or files_modified:
+            prompt_content += (
+                "\n\n[Carried file lists — merge into your <read-files> / "
+                "<modified-files> blocks and add anything new this pass "
+                "touched.]\n" + self._file_tag_block(files_read, files_modified))
+        if chunked:
+            ask = [{"role": "user", "content": prompt_content}]
+            if system:
+                ask.insert(0, {**system, "content": system.get("content", "")
+                               + appsvc.store_block(self, live=True)})
+            # No cache-friendly prefix in chunk mode: the raw head is never sent.
+            compact_tools = None
+            head_only_ask = ask
+        else:
+            ask = list(head_for_summary) + [
+                {"role": "user", "content": prompt_content}
+            ]
+            if system:
+                # Merge the live store in, so it can see what memory.md already
+                # holds and update rather than duplicate.
+                block = appsvc.store_block(self, live=True)
+                ask.insert(0, {**system, "content": system.get("content", "") + block})
+            # NInfer prefix cache (Ryan 2026-11-08): the request above has a different system text (the live store appended),
+            # no tail and a different tools array, so the server re-read the whole 83k-token prompt from zero (~6 min, 0 reused,
+            # while turns that reuse the prefix take 3 s). Send the conversation EXACTLY as the last turn did, the same tools
+            # array, and put everything compaction adds in ONE final user message; only that message is new to the server.
+            compact_tools = None
+            head_only_ask = ask  # the request without the cache-friendly full prefix: the fallback when the window is already full
+            if self._prefix_cache_backend() and getattr(self, "_last_chat_tools", None) is not None:
+                try:
+                    prefix = self._request_messages()
+                except Exception:
+                    prefix = None  # scoped-guidance error and the like: keep the old request
+                if prefix:
+                    live_block = appsvc.store_block(self, live=True) if system else ""
+                    ask = prefix + [{"role": "user", "content": (
+                        prompt_content
+                        + f"\n\nThe last {len(tail)} messages stay verbatim after your summary: summarize only what came before them."
+                        + (f"\n\n{live_block}" if live_block else ""))}]
+                    compact_tools = self._last_chat_tools
 
         # Tools are passed so STEP 1 of COMPACT_PROMPT can actually happen.
         # Without them the instruction to persist is theatre: the model narrates
         # writing files and nothing reaches disk.
         summary = ""
+        slice_summaries: list[str] = []  # T1460 chunk mode: one entry per slice
         writes: list[str] = []
         rounds: list[dict] = []
         stream = None
@@ -11152,6 +11528,84 @@ class LiteTUI(App):
             compact_scale = await asyncio.to_thread(getattr(self, "_effort_scale_now", lambda: None))
             learned_cap = None  # the room a server once named; later rounds start from it
             said_cut = False
+            # T1460 chunked map-reduce: the head is too big for one safe pass,
+            # so each slice gets ONE short request (tools off, serialized text,
+            # tool results capped), and the round loop below merges the slice
+            # summaries through STEP 1 like any other compaction. Every request
+            # stays far from the window — that is the whole point (Ryan
+            # 2026-12-07: never summarise a near-full window in one pass).
+            if chunked:
+                slices = self._chunk_head(head_for_summary, chunk_budget)
+                slice_max = max(1024, self.settings.compact_max_tokens // 3)
+                for si, slice_msgs in enumerate(slices, 1):
+                    if self._stop_requested:
+                        self._turn_abandoned = True
+                        card.fail("stopped — conversation unchanged")
+                        self._system(self._stop_reason or "[stopped by you]")
+                        return
+                    slice_text = self._serialize_slice(slice_msgs)
+                    card.set_status(f"slice {si}/{len(slices)} · {len(slice_text):,} chars")
+                    slice_started = time.perf_counter()
+                    slice_kwargs = TurnEngine.compact_request(
+                        model_id=self.model_id,
+                        messages=[{"role": "user",
+                                   "content": SLICE_PROMPT + "\n\n" + slice_text}],
+                        max_tokens=slice_max,
+                        thinking_level=self.settings.compact_thinking_level,
+                        tools_enabled=False,
+                        tools=None,
+                        backend_name=self.backend.name,
+                        graded_thinking_models=self.settings.lmstudio_graded_thinking_models,
+                        thinking_budget=TurnEngine.thinking_budget_for(self.settings, self.backend.name),
+                        effort_scale=compact_scale,
+                        supported_reasoning_levels=(
+                            self.backend.reasoning_levels(self.model_id)
+                            if hasattr(self.backend, "reasoning_levels") else ()
+                        ),
+                        model_reasoning_effort=(
+                            self.backend.request_overrides(self.model_id).get("reasoning_effort")
+                            if hasattr(self.backend, "request_overrides") else None
+                        ),
+                    )
+                    slice_kwargs["stream_options"] = {"include_usage": True}
+                    self._eta.clear_prefill()
+                    stream = await model_transport.for_app(self).create(
+                        purpose="compaction", **slice_kwargs)
+                    slice_out = ""
+                    async for chunk in stream:
+                        if not chunk.choices:
+                            continue
+                        delta = chunk.choices[0].delta
+                        if getattr(delta, "content", None):
+                            slice_out += delta.content
+                    slice_out = slice_out.strip()
+                    timing = {"round": si, "model_s": time.perf_counter() - slice_started,
+                              "slice": si, "of": len(slices)}
+                    rounds.append(timing)
+                    card.record_round(timing)
+                    if not slice_out:
+                        # Same failure shape as "no summary produced": the
+                        # reasoning trace may have eaten the slice budget.
+                        self._autocompact_failed_at = self.ctx_used
+                        card.fail("failed — slice produced no summary · conversation unchanged")
+                        self._system(
+                            f"Compact failed — slice {si}/{len(slices)} produced no "
+                            "summary text (the reasoning trace may have eaten the "
+                            "slice budget). Raise Compact max tokens, or lower "
+                            "Compact thinking level, in /settings. Conversation "
+                            "unchanged.")
+                        self._emit_compaction("failed",
+                                              tokens_before=self.ctx_used,
+                                              tokens_before_exact=self.ctx_used is not None,
+                                              kept_recent=len(tail))
+                        return
+                    slice_summaries.append(slice_out)
+                # The merge request's context: slice summaries stand in for the
+                # raw head (which never goes in a request in chunk mode).
+                context = CHUNK_CONTEXT_PREFIX + "\n\n" + "\n\n".join(
+                    f"=== slice {i}/{len(slice_summaries)} ===\n{text}"
+                    for i, text in enumerate(slice_summaries, 1))
+                ask[-1]["content"] = context + "\n\n" + ask[-1]["content"]
             while round_no < round_budget:
                 round_no += 1
                 round_started = time.perf_counter()
@@ -11212,7 +11666,7 @@ class LiteTUI(App):
                             if len(head_prefix) >= 2 and getattr(self, "_last_chat_tools", None) is not None:
                                 live_block = appsvc.store_block(self, live=True) if system else ""
                                 ask = head_prefix + [{"role": "user", "content": (
-                                    compact_text + (f"\n\n{extra}" if extra else "")
+                                    prompt_content
                                     + f"\n\nThe last {len(tail)} messages stay verbatim after your summary: summarize only what came before them."
                                     + (f"\n\n{live_block}" if live_block else ""))}]
                                 compact_tools = self._last_chat_tools
@@ -11479,11 +11933,13 @@ class LiteTUI(App):
             self._autocompact_failed_at = self.ctx_used
             return
 
+        # T1460: the summary the pair carries ends with BOTH file blocks —
+        # computed lists unioned with whatever the model wrote (guarantee).
+        summary = self._with_file_blocks(summary, files_read, files_modified)
         pair = [
             {
                 "role": "user",
-                "content": "[Summary of earlier conversation, which has been compacted away]\n\n"
-                + summary,
+                "content": SUMMARY_MARKER + "\n\n" + summary,
             },
             {"role": "assistant", "content": "Understood — I have that context."},
         ]
@@ -11528,6 +11984,10 @@ class LiteTUI(App):
                             if trigger_tokens is not None and self.ctx_max else None),
             "duration_s": time.perf_counter() - compact_started,
             "summary_chars": len(summary), "store_files": writes, "rounds": rounds,
+            # T1460: what the compaction kept and what the file lists carry.
+            "tail_tokens": tail_tokens, "chunked": chunked,
+            "slices": len(slice_summaries),
+            "read_files": files_read, "modified_files": files_modified,
         })
         self.conversation = rebuilt
         if system and not keep_system_bytes:
