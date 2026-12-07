@@ -79,6 +79,13 @@ class ToolPolicy:
     summary: str
     classify_args: Classifier | None = None
     confirm_always: bool = False
+    #: T1461 ruling (c), Claude Sentinel 2026-12-07: a standing "always allow"
+    #: rule does NOT silence this tool. The confirm is per-call and personal:
+    #: gpu_job puts another model on the card, and Ryan's hard rule is an
+    #: explicit yes for THAT specific load — a click recorded once is not that.
+    #: Default False keeps every existing tool's rule-silencing exactly as it
+    #: was; the deny floor and standing DENY rules are untouched and still win.
+    always_ask: bool = False
 
     def classify(self, args: Mapping[str, object], workspace: Path, *, shell: str | None = None, trusted_interpreters: object = ()) -> frozenset[str]:
         caps = set(self.capabilities)
@@ -434,7 +441,11 @@ def evaluate(
     # — the turn waits forever. `scheduled` never hit it only by construction:
     # everything it does not allow is refused above, before this line.
     if profile.confirm and (policy.confirm_always or capabilities & profile.confirm):
-        if tool_name and key in always_allow:
+        # T1461 ruling (c): an always_ask tool is NEVER silenced by a standing
+        # allow rule — every call asks, every time, in every profile. The rule
+        # records that the human stopped being asked; for a tool whose whole
+        # contract is a per-load yes, that record is not a yes.
+        if tool_name and key in always_allow and not policy.always_ask:
             return PolicyDecision(
                 ALLOW,
                 profile.name,
@@ -1536,6 +1547,9 @@ GPU_JOB_POLICY = ToolPolicy(
     frozenset({PROCESS_EXECUTION}),
     "Run one GPU job command with the agent's own engine suspended; the tool itself asks the human first",
     confirm_always=False,
+    # Ruling (c): a recorded always-allow click must NOT silence this tool —
+    # every job asks, every time, in every profile.
+    always_ask=True,
 )
 LISTEN_POLICY = ToolPolicy(
     frozenset({READ_ONLY}),

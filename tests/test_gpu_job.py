@@ -78,7 +78,12 @@ class BusyBackend(FakeBackend):
 class FakeApp:
     """The app surface run() touches: _loop, model_id, backend, the profile and
     the authorization door. Every door answer is recorded on the shared event
-    list so ORDER (door before suspend, suspend before resume) is testable."""
+    list so ORDER (door before suspend, suspend before resume) is testable.
+
+    `standing_rules` turns on the ruling-(c) rig: the fake door then runs the
+    REAL tool_policy.evaluate with those standing allow rules, so a rule that
+    silenced gpu_job would be recorded as decision "allow" instead of
+    "confirm" — the suppression path is measured, not asserted about."""
 
     def __init__(self, loop, backend, events, decision="approve", profile=None):
         self._loop = loop
@@ -89,11 +94,22 @@ class FakeApp:
         self.decision = decision
         self.events = events
         self.door_calls = []
+        self.standing_rules = None
+        self.workspace = None
 
     async def _authorize_action(self, name, args, policy, *, profile=None, **kw):
         self.events.append("door")
-        self.door_calls.append({"name": name, "args": dict(args),
-                                "profile": profile, "policy": policy})
+        entry = {"name": name, "args": dict(args), "profile": profile,
+                 "policy": policy}
+        self.door_calls.append(entry)
+        if self.standing_rules is not None:
+            decision = tool_policy.evaluate(
+                profile or tool_policy.INTERACTIVE, policy, args,
+                self.workspace or Path.cwd(), tool_name=name,
+                always_allow=self.standing_rules)
+            entry["decision"] = decision.action
+            if decision.action == tool_policy.ALLOW:
+                return None    # a standing rule silenced it — the rig shows how
         if self.decision == "approve":
             return None
         return (f"[denied] {self.decision}", False)
@@ -178,6 +194,48 @@ def test_the_registered_policy_stays_quiet_outside_strict():
     assert pol.capabilities == frozenset({tool_policy.PROCESS_EXECUTION})
     assert pol.confirm_always is False
     assert gj._ASK_POLICY.confirm_always is True
+
+
+def test_a_standing_rule_never_silences_gpu_job(tmp_path):
+    """Ruling (c), Claude Sentinel 2026-12-07: every job asks, every time, in
+    every profile — a recorded always-allow click is not an explicit yes for a
+    NEW specific VRAM load. Both doors keep confirming WITH the rule present,
+    and the control proves the rig is meaningful: an identical policy WITHOUT
+    always_ask IS silenced by the same rule (existing semantics preserved)."""
+    caps = tool_policy.GPU_JOB_POLICY.classify({"command": ECHO}, tmp_path)
+    rules = frozenset({tool_policy.rule_key("gpu_job", caps)})
+    # Door one under strict: the rule is present and STILL confirms.
+    d = tool_policy.evaluate(tool_policy.STRICT, tool_policy.GPU_JOB_POLICY,
+                             {"command": ECHO}, tmp_path, tool_name="gpu_job",
+                             always_allow=rules)
+    assert d.action == tool_policy.CONFIRM
+    # The tool-side enriched door under interactive: same.
+    d = tool_policy.evaluate(tool_policy.INTERACTIVE, gj._ASK_POLICY,
+                             {"command": ECHO}, tmp_path, tool_name="gpu_job",
+                             always_allow=rules)
+    assert d.action == tool_policy.CONFIRM
+    # CONTROL: the rule silences a policy that did not opt out of it.
+    control = tool_policy.ToolPolicy(
+        frozenset({tool_policy.PROCESS_EXECUTION}), "control",
+        confirm_always=True)
+    ckey = tool_policy.rule_key("control", control.classify({}, tmp_path))
+    d = tool_policy.evaluate(tool_policy.INTERACTIVE, control, {}, tmp_path,
+                             tool_name="control", always_allow=frozenset({ckey}))
+    assert d.action == tool_policy.ALLOW
+
+
+def test_run_door_asks_even_with_a_standing_rule(loop, data_root, smi, tmp_path):
+    """The whole path, not just evaluate: with the gpu_job rule recorded, the
+    real evaluate inside the door still says CONFIRM, the human is asked, and
+    the approved job runs."""
+    caps = tool_policy.GPU_JOB_POLICY.classify({"command": ECHO}, tmp_path)
+    events: list = []
+    app, _ = make_app(loop, events, profile=tool_policy.AUTONOMOUS)
+    app.standing_rules = frozenset({tool_policy.rule_key("gpu_job", caps)})
+    app.workspace = tmp_path
+    out = gj.run({"command": ECHO}, app)
+    assert app.door_calls[0]["decision"] == "confirm"
+    assert "[gpu_job] completed" in out
 
 
 def test_the_schema_contract_the_drift_gate_checks():

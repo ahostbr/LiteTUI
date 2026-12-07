@@ -46,11 +46,13 @@ INTERACTIVE — the codex_app_server precedent for a tool that must ask
 regardless of mode — which is what makes "always asks, even in auto-approve"
 true under autonomous, where the profile itself never opens a modal.
 
-A human's standing "always allow" rule for gpu_job still silences the doors —
-that is the standard door's own recorded answer (revocable in settings), not a
-mode skipping the question. The trade this leaves: under strict and under a
-standing rule the prompt shows command+timeout but not the log path (the path
-is computed inside run(), after that door); the result always reports it.
+A human's standing "always allow" rule does NOT silence this tool — ruling
+(c), Claude Sentinel 2026-12-07: every job asks, every time, in every
+profile. Both policies carry always_ask=True, which evaluate() honors by
+skipping its rule check for them: a click recorded once is not an explicit
+yes for a NEW specific VRAM load. The trade that remains: under strict the
+prompt (door one) shows command+timeout but not the log path (the path is
+computed inside run(), after that door); the result always reports it.
 """
 from __future__ import annotations
 
@@ -84,11 +86,13 @@ VRAM_FLOOR_MIB = 1024
 #: INTERACTIVE is CONFIRM in every case (the interactive profile's confirm set
 #: is non-empty, and confirm_always forces the branch) — the registered policy
 #: stays quiet under interactive/autonomous so the standard door does not ask
-#: the same question twice.
+#: the same question twice. always_ask (ruling c): no standing rule silences
+#: it either — every job asks, every time, in every profile.
 _ASK_POLICY = ToolPolicy(
     frozenset({PROCESS_EXECUTION}),
     "gpu_job: put this command on the GPU",
     confirm_always=True,
+    always_ask=True,
 )
 
 _SAFE_SLUG = re.compile(r"[^A-Za-z0-9._-]+")
