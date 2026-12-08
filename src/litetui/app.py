@@ -618,6 +618,16 @@ def _context_exceeded(e: BaseException) -> bool:
 #: extractor MUST agree — one constant, both users.
 SUMMARY_MARKER = "[Summary of earlier conversation, which has been compacted away]"
 
+
+def _compaction_delta(pct: int) -> str:
+    """THE one signed-percent formatter for every compaction channel (card,
+    ledger, system line, screen-clear note). A toy conversation can GROW
+    under compaction (summary + kept pairs outweigh a tiny history), and a
+    hardcoded minus then prints a double minus and lies about the direction
+    -- the T1460 merge commit called the artifact out ("- -5%"). Shrink is
+    U+2212; growth is +."""
+    return f"\u2212{pct}%" if pct >= 0 else f"+{-pct}%"
+
 #: T1460: the per-slice request prompt for chunked map-reduce compaction. Each
 #: slice request is one short call, far from the window; this is what it must
 #: capture, because the slice summary is all the merge pass will see of it.
@@ -12069,10 +12079,10 @@ class LiteTUI(App):
             card.body.set_markdown(summary)
         except Exception:
             card.body.content = Text(summary)
-        # Signed properly: a toy conversation can GROW under compaction
-        # (summary + pair outweigh a tiny history), and "\u2212-189%" is the
-        # formatter lying twice at once.
-        delta = f"\u2212{pct}%" if pct >= 0 else f"+{-pct}%"
+        # Signed properly, in ONE place: _compaction_delta (the system line
+        # and the screen-clear note used to hardcode their own minus and print
+        # a double minus when a toy conversation GROWS under compaction).
+        delta = _compaction_delta(pct)
         # THE LEDGER CHANNEL carries the real numbers, not a placeholder \u2014 the
         # same before/after the card shows, so the brain and the card can never
         # disagree about what a compaction did.
@@ -12097,7 +12107,7 @@ class LiteTUI(App):
             store_note = "\n  persisted: nothing — TOOLS ARE OFF, so it could not write"
         self._system(
             f"Compacted: {before_count} messages → {len(self.conversation)} "
-            f"({before_chars:,} → {after_chars:,} chars, −{pct}%). "
+            f"({before_chars:,} → {after_chars:,} chars, {delta}). "
             f"Kept the last {len(tail)}."
             + ("" if self.settings.clear_screen_after_compact
                else " Scrollback above is untouched — it shows messages the model"
@@ -12113,7 +12123,7 @@ class LiteTUI(App):
             # Leaving it rendered means the screen and the context disagree.
             summary_note = (
                 f"Compacted {before_count} messages into a summary "
-                f"({before_chars:,} chars, -{pct}%). Screen cleared so what you can "
+                f"({before_chars:,} chars, {delta}). Screen cleared so what you can "
                 f"scroll back to matches what the model can actually see. "
                 f"The full transcript is still on disk in this conversation's file."
             )
