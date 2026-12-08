@@ -43,18 +43,29 @@ def _truncate_tail(text: str, max_lines: int = TOOL_MAX_LINES, max_bytes: int = 
     return text
 
 
-def _truncate_head(text: str, max_lines: int = TOOL_MAX_LINES, max_bytes: int = TOOL_MAX_BYTES) -> tuple[str, bool]:
+def _truncate_head(text: str, max_lines: int = TOOL_MAX_LINES,
+                   max_bytes: int = TOOL_MAX_BYTES) -> tuple[str, bool, str | None]:
+    """Head-truncate, reporting WHICH cap fired ("lines"/"bytes"/None).
+
+    F1: the caller quotes a continuation offset, and the two caps need
+    different arithmetic — a line cap leaves every shown line complete, a
+    byte cap can cut mid-line. Which one fired is the difference between
+    an honest offset and one that skips unserved content.
+    """
     truncated = False
+    cap: str | None = None
     lines = text.split("\n")
     if len(lines) > max_lines:
         lines = lines[:max_lines]
         truncated = True
+        cap = "lines"
     text = "\n".join(lines)
     b = text.encode("utf-8", errors="replace")
     if len(b) > max_bytes:
         text = b[:max_bytes].decode("utf-8", errors="replace")
         truncated = True
-    return text, truncated
+        cap = "bytes"
+    return text, truncated, cap
 
 
 def _resolve_path(raw: str) -> Path:
@@ -431,14 +442,39 @@ def tool_read(args: dict) -> str:
         except (TypeError, ValueError):
             pass
     chunk = "\n".join(lines[start:end])
-    chunk, truncated = _truncate_head(chunk)
-    note = ""
-    if truncated:
-        note = f"\n\n[truncated at {TOOL_MAX_LINES} lines / {TOOL_MAX_BYTES // 1024}KB. Use offset={end + 1} to continue.]"
-    elif end < total:
-        note = f"\n\n[{total - end} more lines in file. Use offset={end + 1} to continue.]"
+    chunk, truncated, cap = _truncate_head(chunk)
     file_state.record_read(p)  # feed edit's guard: serving this read counts as having seen the file
-    return chunk + note
+    # F1 (Ryan 2026-12-08): "impossible to miss — name the saved full-text
+    # path up front." The note used to ride at the END of up to 51 KB of
+    # content, and quoted a LIMIT-based offset: when the byte cap cut
+    # mid-content it could point thousands of lines past what was served, so
+    # the note that exists to stop you believing you have the data could
+    # itself make you skip it. The full text IS the file — name the path
+    # first, the range actually shown, and an offset counted in COMPLETE
+    # lines (a partially-cut line is re-shown on the next read, never
+    # half-skipped).
+    if truncated:
+        shown = chunk.count("\n") + (0 if cap == "bytes" else 1)
+        if shown == 0:
+            # One line larger than the cap (minified JSON shape): nothing
+            # complete can be shown, and pointing at the same offset again
+            # would loop. Say so and name the way out.
+            note = (f"[read TRUNCATED — line {offset} alone exceeds the "
+                    f"{TOOL_MAX_BYTES // 1024}KB cap; nothing complete was shown. "
+                    f"Full text is the file itself: {p}. Inspect it with bash.]"
+            )
+        else:
+            note = (f"[read TRUNCATED — showing lines {offset}-{offset + shown - 1} "
+                    f"of {total} ({TOOL_MAX_LINES}-line / {TOOL_MAX_BYTES // 1024}KB "
+                    f"cap hit). Full text is the file itself: {p}. "
+                    f"Continue with offset={offset + shown}.]"
+            )
+        return note + "\n" + chunk
+    if end < total:
+        note = (f"[read — {total - end} more lines after line {end} of {total}. "
+                f"Continue with offset={end + 1}.]")
+        return note + "\n" + chunk
+    return chunk
 
 
 def tool_write(args: dict) -> str:
