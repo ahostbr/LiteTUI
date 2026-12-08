@@ -1750,7 +1750,15 @@ class SettingsBody(Widget):
                         )
                         yield from self._text_row(
                             "compact_keep_recent", "Keep recent messages",
-                            "How many trailing messages survive verbatim after the summary.",
+                            "How many trailing messages survive verbatim after the "
+                            "summary; a floor under the token-sized tail.",
+                        )
+                        yield from self._text_row(
+                            "compact_keep_recent_tokens", "Keep recent tokens",
+                            "T1460 (opt-in): the verbatim tail sized in TOKENS (Pi "
+                            "keepRecentTokens; 20000 is Pi's value), cut only at "
+                            "user/assistant boundaries and never inside a tool result. "
+                            "0 (the default) keeps the message-count floor.",
                         )
                         yield self._section_header("compact-summary")
                         yield from self._text_row(
@@ -1769,6 +1777,14 @@ class SettingsBody(Widget):
                         yield from self._text_row(
                             "compact_max_tool_iters", "Compact tool rounds",
                             "How many tool round-trips compaction may take while persisting.",
+                        )
+                        yield from self._text_row(
+                            "compact_chunk_tokens", "Chunk tokens per slice",
+                            "T1460: when the history to summarise is estimated over this many "
+                            "tokens, compaction splits it into slices, summarises each with one "
+                            "short request, then merges — a near-full window is never "
+                            "summarised in one pass. 0 disables chunking; the effective size "
+                            "is clamped to half the context window.",
                         )
                         yield from self._text_row(
                             "owner_domain_cap", "Owner DOMAIN.md cap",
@@ -2252,6 +2268,10 @@ class SettingsBody(Widget):
             raise ValueError("permission_judge: leave blank (off) or write count")
         if out.compact_max_tokens < 256:
             raise ValueError("compact_max_tokens: below 256 no summary can fit")
+        if out.compact_keep_recent_tokens < 0:
+            raise ValueError("compact_keep_recent_tokens: must not be negative (0 falls back to the message count)")
+        if out.compact_chunk_tokens < 0:
+            raise ValueError("compact_chunk_tokens: must not be negative (0 disables chunking)")
         if out.tool_context_threshold_chars < 0:
             raise ValueError("tool_context_threshold_chars: must be >= 0")
         if out.llama_models_max < 0:

@@ -68,6 +68,8 @@ CONTROLS = {
             "compact_max_tool_iters",
             "owner_domain_cap",
             "compact_keep_recent",
+            "compact_keep_recent_tokens",
+            "compact_chunk_tokens",
             "clear_screen_after_compact",
             "wake_after_compact",
         ),

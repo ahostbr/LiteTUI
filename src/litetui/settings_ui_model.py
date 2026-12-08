@@ -230,7 +230,9 @@ FIELD_DESCRIPTIONS = {
     "compact_max_tool_iters": "Maximum tool round-trips allowed while compaction writes its summary.",
     "owner_domain_cap": "Owner mode only: characters of DOMAIN.md injected at the start of a conversation; the oldest rows are cut first.",
     "clear_screen_after_compact": "Clear replaced transcript messages so the screen matches the model's context.",
-    "compact_keep_recent": "Number of recent messages kept verbatim alongside the summary.",
+    "compact_keep_recent": "Number of recent messages kept verbatim alongside the summary; a floor under the token-sized tail.",
+    "compact_keep_recent_tokens": "Opt-in token budget for the verbatim tail (Pi keepRecentTokens; 20000 is Pi's value); cuts only at message boundaries, never inside a tool result. 0 (default) uses the message count.",
+    "compact_chunk_tokens": "History bigger than this is summarised slice by slice (one short request each, then a merge) instead of in one near-full-window pass. 0 disables chunking.",
     "user_name": "Name included in the assistant's system prompt; blank omits it.",
     "preferred_language": "Language the model is asked to think and answer in; blank adds no line. The app stays in English.",
     "seat_name": "Name this seat asks the fleet registry to show in the footer and discover list.",
@@ -507,7 +509,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "compaction", "Compaction", "compact-summary", "Summary budget",
         "Give the summary enough room to be useful and durable.",
-        ("compact_max_tokens", "compact_thinking_level", "compact_max_tool_iters", "owner_domain_cap"), scope="conversation", keywords=("summary", "budget", "thinking", "tool rounds", "owner", "domain"),
+        ("compact_max_tokens", "compact_thinking_level", "compact_max_tool_iters", "owner_domain_cap", "compact_chunk_tokens"), scope="conversation", keywords=("summary", "budget", "thinking", "tool rounds", "owner", "domain", "chunk", "slice", "map-reduce"),
     ),
     _section(
         "compaction", "Compaction", "compact-prefix-cache", "Prefix cache",
@@ -517,7 +519,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "compaction", "Compaction", "compact-transcript", "Transcript presentation",
         "Keep what the user can scroll back to aligned with what the model sees.",
-        ("clear_screen_after_compact", "compact_keep_recent"), scope="app", keywords=("transcript", "screen", "recent", "history"),
+        ("clear_screen_after_compact", "compact_keep_recent", "compact_keep_recent_tokens"), scope="app", keywords=("transcript", "screen", "recent", "history", "tokens", "tail"),
     ),
     _section(
         "capabilities", "Capabilities", "cap-identity", "Fleet identity",

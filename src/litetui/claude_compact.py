@@ -255,6 +255,20 @@ async def compact(app, extra: str = "", *, auto: bool = False, handoff: str | No
         return
 
     # The summary exists: end this session and seed the next one with it.
+    # T1460: cumulative file lists, the same guarantee as the host path —
+    # carried from the previous seed's tags plus the write/edit paths this
+    # pass's tool_use events reported. Reads are not tracked inside the
+    # session; the carried list preserves them. The structured summary
+    # format itself arrives through prompts/compact.md, which request() reads.
+    from litetui.app import SUMMARY_MARKER, LiteTUI
+    body_prev = (app.conversation[1:]
+                 if app.conversation and app.conversation[0].get("role") == "system"
+                 else app.conversation)
+    prev_seed_summary = LiteTUI._previous_summary_text(body_prev)
+    carried_read, carried_modified = (LiteTUI._file_lists_from_text(prev_seed_summary)
+                                      if prev_seed_summary else ([], []))
+    files_modified = LiteTUI._merge_paths(carried_modified, list(writes))
+    summary = LiteTUI._with_file_blocks(summary, carried_read, files_modified)
     seed = summary + (f"\n\n[Agent's pre-compaction handoff]\n{handoff}" if handoff else "")
     try:
         await backend.close()
@@ -288,7 +302,7 @@ async def compact(app, extra: str = "", *, auto: bool = False, handoff: str | No
         ledger.update_delivery(entry["id"], "terminal", stop_reason="not_sent_compaction")
 
     pair = [
-        {"role": "user", "content": "[Summary of earlier conversation, which has been compacted away]\n\n" + seed},
+        {"role": "user", "content": SUMMARY_MARKER + "\n\n" + seed},
         {"role": "assistant", "content": "Understood — I have that context."},
     ]
     system = app.conversation[:1] if app.conversation and app.conversation[0].get("role") == "system" else []
@@ -305,6 +319,8 @@ async def compact(app, extra: str = "", *, auto: bool = False, handoff: str | No
         "claude_session_before": old_session,
         "duration_s": time.perf_counter() - started, "summary_chars": len(summary),
         "store_files": writes,
+        # T1460: what the seed's file lists carry.
+        "read_files": carried_read, "modified_files": files_modified,
     })
     app.conversation = rebuilt
     app._emit_compaction("compacted", tokens_before=tokens_before, tokens_after=tokens_after,

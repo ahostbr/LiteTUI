@@ -46,7 +46,13 @@ class SelfCompaction:
         if self.needs_progress:
             return "[error] Continue useful work or wait for new user input before requesting compaction again."
         body = [m for m in app.conversation if m.get("role") != "system"]
-        tail = app._safe_tail(body, app.settings.compact_keep_recent)
+        # T1460: the same token-sized tail _compact_body uses. The getattr
+        # default 0 keeps a settings fake without the key on the old
+        # message-count behaviour.
+        tail = app._safe_tail_tokens(
+            body,
+            getattr(app.settings, "compact_keep_recent_tokens", 0),
+            app.settings.compact_keep_recent)
         if len(body) <= len(tail):
             return "[error] Nothing older than the preserved recent messages to compact."
         self.pending = CompactionRequest(args["reason"].strip(), args["handoff"].strip(), app.convo_id)
