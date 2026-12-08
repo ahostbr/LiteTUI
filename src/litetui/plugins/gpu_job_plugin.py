@@ -56,11 +56,10 @@ computed inside run(), after that door); the result always reports it.
 """
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
 import math
 import re
 import subprocess
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -168,7 +167,7 @@ def run(args, app) -> str:
                      "afterwards; another process holding more than 1 GiB of "
                      "GPU memory is a hard refusal"),
         }
-        refusal = _ask_on_loop(app, preview)
+        refusal = _ask_in_worker(app, preview)
         if refusal:
             return refusal
 
@@ -249,37 +248,69 @@ def _door_one_already_asks(app) -> bool:
     return profile == tool_policy.STRICT
 
 
-def _ask_on_loop(app, preview: dict) -> str | None:
+def _ask_in_worker(app, preview: dict) -> str | None:
     """The standard approval door, from a worker thread. None = approved,
     else the door's refusal text.
 
-    The bridge is the ask_user_question precedent: the whole _authorize_action
-    coroutine runs ON the app's loop (run_coroutine_threadsafe), so the modal,
-    the sidebar, the RPC wire and the spawner relay all behave exactly as they
-    do for bash — and the polled wait releases when the app exits mid-question
+    🔴 THE ASK RUNS INSIDE A TEXTUAL WORKER (T1461 fix; sender ruling
+    2026-12-08, option "run the ask inside a Textual worker"). Live run 1
+    proved why the first bridge died: it hopped the whole _authorize_action
+    onto the loop with run_coroutine_threadsafe, which makes it a BARE task
+    with no worker and no app context. Two hazards follow a bare task, and
+    the door hit both:
+
+      1. show_dialog's modal push uses push_screen_wait, which calls
+         get_current_worker() and RAISES NoActiveWorker outside a worker
+         (textual 8.1.0 app.py — only the wait_for_dismiss=True branch
+         checks). The bash path never hit it because _execute_tool awaits
+         the door INSIDE the _stream worker.
+      2. The pushed screen's message-pump task copies the pushing task's
+         context; a bare task carries no active_app, so the screen pushes
+         and then dies composing with NoActiveAppError (the ask_user_question
+         precedent wraps its push in app._context() for exactly this).
+
+    The worker hop solves both at once: Worker._run sets active_worker AND
+    the app context, so the modal, the sidebar, the RPC wire and the spawner
+    relay all behave exactly as they do for bash. run_worker is thread-safe
+    from here (textual dom.py routes it through call_from_thread off the
+    app thread). The polled wait releases when the app exits mid-question
     instead of hanging the tool thread forever.
     """
-    loop = getattr(app, "_loop", None)
-    if loop is None:
+    if getattr(app, "_loop", None) is None:
         return ("[error] gpu_job: cannot ask for approval — the app's event loop is "
                 "not running. The job was NOT started.")
+    done = threading.Event()
+    box: dict = {}
+
+    async def _door() -> None:
+        try:
+            box["result"] = await app._authorize_action(
+                "gpu_job", preview, _ASK_POLICY, profile=tool_policy.INTERACTIVE)
+        except BaseException as exc:  # noqa: BLE001 - fail-CLOSED on purpose: a
+            # cancelled door must not read as approval (box stays empty and
+            # None means "approved"); the raised door IS the finding.
+            box["error"] = exc
+        finally:
+            done.set()
+
     try:
-        coro = app._authorize_action("gpu_job", preview, _ASK_POLICY,
-                                     profile=tool_policy.INTERACTIVE)
-        fut = asyncio.run_coroutine_threadsafe(coro, loop)
+        app.run_worker(_door, name="gpu-job-door", exit_on_error=False)
     except RuntimeError as e:
         return (f"[error] gpu_job: cannot ask for approval ({type(e).__name__}: {e}) — "
                 "the job was NOT started.")
-    while True:
-        try:
-            refusal = fut.result(timeout=1.0)
-            break
-        except (TimeoutError, concurrent.futures.TimeoutError):
-            if not getattr(app, "is_running", True):
-                fut.cancel()
-                return ("[error] gpu_job: LiteTUI exited while the approval was pending "
-                        "— the job was NOT started.")
+    while not done.wait(timeout=1.0):
+        if not getattr(app, "is_running", True):
+            return ("[error] gpu_job: LiteTUI exited while the approval was pending "
+                    "— the job was NOT started.")
+    if "error" in box:
+        exc = box["error"]
+        if not getattr(app, "is_running", True):
+            return ("[error] gpu_job: LiteTUI exited while the approval was pending "
+                    "— the job was NOT started.")
+        return (f"[error] gpu_job: the approval door raised "
+                f"({type(exc).__name__}: {exc}) — the job was NOT started.")
     # _authorize_action returns None on approval, else a (text, ok) refusal.
+    refusal = box.get("result")
     if refusal is None:
         return None
     if isinstance(refusal, tuple):

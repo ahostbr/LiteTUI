@@ -97,6 +97,16 @@ class FakeApp:
         self.standing_rules = None
         self.workspace = None
 
+    def run_worker(self, work, name="", **kw):
+        # T1461 fix: the bridge hops the door into a Textual worker
+        # (`_ask_in_worker`). Doubled faithfully for what THESE tests measure
+        # -- the thread -> worker -> door ordering and the answer mapping --
+        # by running the coroutine on the app's loop. A bare task is enough
+        # here because the fake door never pushes a screen; the real worker's
+        # contexts (active_worker, active_app) are measured against the real
+        # app in test_gpu_job_door_bridge.py, not here.
+        return self._loop.call_soon_threadsafe(lambda: asyncio.ensure_future(work()))
+
     async def _authorize_action(self, name, args, policy, *, profile=None, **kw):
         self.events.append("door")
         entry = {"name": name, "args": dict(args), "profile": profile,
