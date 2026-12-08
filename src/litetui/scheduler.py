@@ -348,6 +348,64 @@ def prepare_fire(job: Job, active_convo_id: str, now: datetime) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# B1: the stale-loop policy — ONE definition, two consumers.
+#
+# The loop guard in `_fire_job` drops a loop owned by another conversation at a
+# bare `return`, and `prepare_fire` — the path that would pause and announce —
+# runs after that guard. B1-2 lets a sibling heal a provably stale row there;
+# B1-3 flags the same shape in `/cron list` so it is visible even while no seat
+# is ticking. Both ask the question below, and only this question.
+# ---------------------------------------------------------------------------
+
+#: How far past `next_run_at` a loop must be to be called stale. Ticks are 20 s,
+#: a closed app fires nothing (`due` never wakes to an overdue slot), and a
+#: restarted owner fires within one tick — so more than a day overdue is not a
+#: gap any honest machine state explains. The floor also scales with the
+#: interval (`STALE_LOOP_FACTOR`) so a legitimately slow loop is never called
+#: dead between its own fires: a 3-day loop's bar is 12 days, not 24 hours.
+STALE_LOOP_FLOOR = timedelta(hours=24)
+STALE_LOOP_FACTOR = 4
+
+#: B1-2: a sibling records the FIRST sighting of a stale row and pauses only if
+#: it is STILL stale this much later. A machine that was off over the weekend
+#: relaunches every seat together; a live owner fires within a tick and the row
+#: stops being stale before the grace expires, so the first seat to tick cannot
+#: pause a loop its owner merely has not run yet.
+STALE_LOOP_GRACE = timedelta(minutes=5)
+
+
+def loop_stale_age(job, now: datetime) -> timedelta | None:
+    """How far past `next_run_at` this loop is, when that counts as stale.
+
+    None when the job is not a loop, its `next_run_at` cannot be read, or the
+    overdue is within the threshold. A fresh overdue loop is one whose owner
+    may simply be busy (or the machine was off) — it is not evidence of death,
+    and neither consumer may act on it.
+    """
+    if getattr(job, "kind", "") != "loop":
+        return None
+    try:
+        nxt = datetime.fromisoformat(job.next_run_at or "")
+    except (TypeError, ValueError):
+        return None
+    age = now - nxt
+    interval = max(0, int(getattr(job, "interval_minutes", 0) or 0))
+    threshold = max(STALE_LOOP_FLOOR,
+                    timedelta(minutes=interval * STALE_LOOP_FACTOR))
+    return age if age > threshold else None
+
+
+def stale_span(age: timedelta) -> str:
+    """A compact span for announcements and list markers ("51d", "26h", "40m")."""
+    if age.days >= 1:
+        return f"{age.days}d"
+    total_min = int(age.total_seconds() // 60)
+    if total_min >= 60:
+        return f"{total_min // 60}h"
+    return f"{total_min}m"
+
+
 def due(jobs: list[Job], now: datetime) -> list[Job]:
     """Jobs that should fire for the minute containing `now`.
 

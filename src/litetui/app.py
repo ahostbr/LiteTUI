@@ -3071,7 +3071,14 @@ class LiteTUI(App):
                             getattr(getattr(self, "seat", None), "agent_id", None), self.convo_id):
                         return  # re-read authority under the lease, even for a manual fire
                     if not manual and disk.get("kind") == "loop" and disk.get("owner_convo_id") not in ("", None, self.convo_id):
-                        return  # a sibling must not pause the owning conversation's loop
+                        # B1-2: the guard still DROPS — a sibling must not pause
+                        # a live owner's loop. But a provably stale row (owner
+                        # has not fired it in days, confirmed across a grace
+                        # window) is healed here: paused on disk and announced,
+                        # the same shape `prepare_fire` would have used had this
+                        # gate not pre-empted it.
+                        LiteTUI._maybe_heal_stale_loop(self, job, disk)
+                        return
                     if not manual and not disk.get("enabled", True):
                         return
                     if not manual and disk.get("last_fired_slot") == sched_mod.slot_of(datetime.now()):  # noqa: DTZ005 - scheduler local wall time
@@ -3100,6 +3107,64 @@ class LiteTUI(App):
         if job.id not in self._withheld_said:
             self._withheld_said.add(job.id)
             self._system(f"{getattr(job, 'kind', 'cron')} {job.label or job.id} not run here: {why}")
+
+    def _maybe_heal_stale_loop(self, job, disk: dict) -> None:
+        """B1-2: the loop guard's silent drop, made self-healing for stale rows.
+
+        Called at the guard's drop site (app.py `_fire_job`, under the
+        scheduler lease) with the in-lease disk row. Two phases, both
+        conservative — see scheduler.STALE_LOOP_GRACE: the FIRST sighting of a
+        stale row is only recorded; the pause happens on a later tick if the
+        row is STILL stale after the grace window, by which time a live owner
+        that relaunched would have fired and advanced `next_run_at`. A fresh
+        or unreadable row clears any pending heal and stays a silent drop:
+        the guard's invariant for a live owner is untouched.
+        """
+        now = datetime.now()  # noqa: DTZ005 - the scheduler reads local wall time throughout
+        # Judge from the DISK row, not the in-memory candidate: the candidate
+        # may predate a competing seat's save. Copy it across first, so the
+        # pause below writes what the guard actually saw — and so the copy the
+        # fire path would have done later cannot clobber the paused state.
+        for field in sched_mod.Job.__dataclass_fields__:
+            if field in disk:
+                setattr(job, field, disk[field])
+        pending = getattr(self, "_stale_loop_pending", None)
+        if pending is None:
+            pending = self._stale_loop_pending = {}
+        if not job.enabled or not job.owner_convo_id:
+            pending.pop(job.id, None)  # already off: nothing to heal
+            return
+        age = sched_mod.loop_stale_age(job, now)
+        if age is None:
+            # Owner may be alive and busy, or the timestamp is unreadable —
+            # neither is evidence of death. Forget any pending heal so a
+            # returned owner is never paused on a stale sighting.
+            pending.pop(job.id, None)
+            return
+        first = pending.get(job.id)
+        if first is None:
+            pending[job.id] = now  # first sighting: start the grace window
+            return
+        if now - first < sched_mod.STALE_LOOP_GRACE:
+            return  # still in grace: the owner may relaunch any moment
+        job.enabled = False
+        span = sched_mod.stale_span(age)
+        try:
+            sched_mod.save(self.jobs, paths.data_root())
+        except OSError:
+            pending.pop(job.id, None)
+            self._system(
+                f"/loop {job.id} should be paused (owner conversation "
+                f"{job.owner_convo_id[:8]} has not fired it for {span}, still "
+                "enabled) but the pause could not be saved.")
+            return
+        pending.pop(job.id, None)
+        self._system(
+            f"/loop {job.id} paused by a sibling seat: owner conversation "
+            f"{job.owner_convo_id[:8]} has not fired it for {span} "
+            "(stale past its next_run_at, still enabled). Resume it with "
+            f"/loop resume {job.id} if the owner is expected back."
+        )
 
     def _fire_job_owned(self, job, *, manual: bool = False) -> bool | None:
         """Deliver a job as a real user turn, holding if one is running.
