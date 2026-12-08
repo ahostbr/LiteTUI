@@ -217,8 +217,16 @@ class CronService:
             raise ValueError("schedule_self context changed while awaiting approval")
         job = self.create(request["prompt"], request["schedule"], label=request.get("label", ""),
                           level=level, owner_agent_id=agent, owner_convo_id=convo)
+        # B2-1: the receipt carries the owner ids, but ids alone do not say
+        # what binding MEANS — a job created here dies the moment this
+        # conversation stops running. State the consequence and the durable
+        # alternative at the moment of creation, not after the orphaning.
         return {"id": job.id, "schedule": job.schedule, "tool_profile": job.tool_profile,
-                "owner_agent_id": job.owner_agent_id, "owner_convo_id": job.owner_convo_id}
+                "owner_agent_id": job.owner_agent_id, "owner_convo_id": job.owner_convo_id,
+                "binding": (f"BOUND: fires only in seat {agent[:8]} / conversation "
+                            f"{convo[:8]}, and only while that conversation is "
+                            "running — if it stops, this job stops with it. Use "
+                            "/cron add for a job that fires in any open seat.")}
 
     def create(self, prompt: str, schedule: str, *, label: str = "", level: str | None = None,
                owner_agent_id: str = "", owner_convo_id: str = ""):

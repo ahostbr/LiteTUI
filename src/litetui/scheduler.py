@@ -406,6 +406,57 @@ def stale_span(age: timedelta) -> str:
     return f"{total_min}m"
 
 
+def bound_job_stale_age(job, now: datetime) -> timedelta | None:
+    """B2-2: how far past this BOUND job's last proof of life, when that
+    counts as stale. The scoped shape of B1's question.
+
+    Loops answer from `next_run_at` — B1-2's policy, unchanged. A bound cron
+    answers from its last fired slot, or its creation when it never fired,
+    with the expected period measured AT that point: the bar is
+    `max(STALE_LOOP_FLOOR, 4 x period)`, the same conservatism as the loop
+    heal, so a daily job's bar is 4 days and a yearly job's is effectively
+    never — a weekend gap or a slow schedule is never mistaken for death.
+    None = not evidence of death (not bound-shaped, unreadable, or fresh).
+    """
+    if getattr(job, "kind", "") == "loop":
+        return loop_stale_age(job, now)
+    anchor: datetime | None = None
+    if getattr(job, "last_fired_slot", None):
+        try:
+            # slot_of's format is local wall time by construction; comparing
+            # it against another local reading is the whole job.
+            anchor = datetime.strptime(  # noqa: DTZ007 - scheduler local wall time
+                job.last_fired_slot, "%Y-%m-%dT%H:%M")
+        except (TypeError, ValueError):
+            return None
+    elif getattr(job, "created", None):
+        try:
+            anchor = datetime.fromisoformat(job.created)
+        except (TypeError, ValueError):
+            return None
+    if anchor is None:
+        return None
+    age = now - anchor
+    if age <= STALE_LOOP_FLOOR:
+        return None  # fresh: the owner may simply be between fires
+    try:
+        cron = job.cron()
+        nxt = cron.next_after(anchor)
+        if nxt is None:
+            period = timedelta(0)  # a schedule that never matches: /cron list says BROKEN
+        else:
+            # The CADENCE between two consecutive matches after the anchor —
+            # NOT (nxt - anchor), which measures from wherever the last fire
+            # happened to land (a manual stamp at 10:00 on a midnight job
+            # would claim a 14 h cadence and call a 3-day-quiet daily job
+            # dead at a 56 h bar).
+            after = cron.next_after(nxt)
+            period = (after - nxt) if after else (nxt - anchor)
+    except CronError:
+        return None  # a BROKEN schedule is the list's business, not a death proof
+    return age if age > max(STALE_LOOP_FLOOR, period * STALE_LOOP_FACTOR) else None
+
+
 def due(jobs: list[Job], now: datetime) -> list[Job]:
     """Jobs that should fire for the minute containing `now`.
 
