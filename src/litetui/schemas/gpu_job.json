@@ -1,0 +1,27 @@
+{
+  "type": "function",
+  "function": {
+    "name": "gpu_job",
+    "description": "Run ONE GPU-heavy command (a benchmark, a training gate, a model load test) on this machine with the agent's own engine stepped aside — T1461.\n\nEVERY CALL ASKS THE HUMAN FIRST, in every mode including autonomous: the approval card shows the exact command line, the timeout and the log path. No VRAM load happens without that explicit yes for that specific load.\n\nWHAT HAPPENS AFTER THE YES: your own engine (the model serving you) is suspended when a seat is recorded; nvidia-smi is then read — if ANY other process holds more than 1 GiB of GPU memory the engine is resumed and the call is REFUSED, naming the pids and MiB. The command then runs as one child process with stdout+stderr to the log; on timeout ONLY the job's own process tree is killed (by pid, never by name); the engine is resumed in a finally block no matter how the job ended, and a health read-back (port answers, model listed) follows.\n\nRESULT: status, exit code or TIMED OUT, the absolute log path (<data root>/output/gpu_jobs/<UTC timestamp>_<slug>.log) and the tail (last ~60 lines). If the seat resume or the health read-back fails, the result says so loudly and is never a success. Do NOT run GPU work through bash/powershell instead — that skips the suspension and the VRAM gate.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "The ONE command line to run on this machine's GPU, through the system shell (cmd.exe on Windows). Absolute paths recommended."
+        },
+        "timeout_s": {
+          "type": "number",
+          "description": "Seconds before the job's own process tree is killed (never by name). Default 1800 (30 min); maximum 14400 (4 h)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Short slug for the log file name; derived from the command when omitted."
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  }
+}
