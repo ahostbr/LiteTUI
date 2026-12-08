@@ -3046,6 +3046,12 @@ class LiteTUI(App):
             return
         from litetui.shared_state import Lease, OwnershipError
         if not LiteTUI._self_job_here(self, job):
+            # B2-2: a bound job whose owner is provably stale gets ONE line
+            # per stale episode here, before the lease (a note mutates
+            # nothing). A fresh drop stays silent — the owner may simply be
+            # another running seat, which is the healthy case.
+            if not manual:
+                LiteTUI._maybe_note_stale_bound(self, job)
             return  # another seat never takes the lease or consumes this job
         if getattr(self, "_gui_schedules_paused", False):
             return
@@ -3165,6 +3171,47 @@ class LiteTUI(App):
             "(stale past its next_run_at, still enabled). Resume it with "
             f"/loop resume {job.id} if the owner is expected back."
         )
+
+    def _maybe_note_stale_bound(self, job) -> None:
+        """B2-2: the bound drop SPEAKS once the owner is provably stale.
+
+        Gate 1 (``self_target_matches``) drops a job bound to another
+        seat/conversation at a bare `return` before the lease — the scoped
+        shape of B1's silent gates (B1-2's heal at the loop guard only ever
+        sees the UNSCOPED shape, because a bound job never reaches it). The
+        note is deliberately NOT a pause: a bound job's owner identity is
+        not a loop's ``next_run_at``, and pausing on a sibling's guess is
+        exactly what the guard's invariant forbids. One line per stale
+        EPISODE per seat, two-phase like the heal: the first stale sighting
+        only records, the line waits out ``STALE_LOOP_GRACE``, so a machine
+        that was off relaunching cannot false-note a live owner (it fires
+        within a tick). A row that stops being stale clears the entry; the
+        next stale episode speaks again.
+        """
+        now = datetime.now()  # noqa: DTZ005 - the scheduler reads local wall time throughout
+        if not getattr(job, "owner_agent_id", "") or not getattr(job, "owner_convo_id", ""):
+            return  # a degenerate binding: the /cron list markers own that shape
+        age = sched_mod.bound_job_stale_age(job, now)
+        seen = getattr(self, "_stale_bound_seen", None)
+        if seen is None:
+            seen = self._stale_bound_seen = {}
+        if age is None:
+            # Owner alive (or no proof of staleness): forget any pending note
+            # so a returned owner is never announced as dead.
+            seen.pop(job.id, None)
+            return
+        first = seen.get(job.id)
+        if first is None:
+            seen[job.id] = [now, False]  # first sighting: start the grace window
+            return
+        first_seen, announced = first
+        if announced or now - first_seen < sched_mod.STALE_LOOP_GRACE:
+            return
+        first[1] = True
+        LiteTUI._say_withheld(self, job,
+                              f"bound to seat {job.owner_agent_id[:8]} / conversation "
+                              f"{job.owner_convo_id[:8]}, which has not fired it for "
+                              f"{sched_mod.stale_span(age)}; it will not run here")
 
     def _fire_job_owned(self, job, *, manual: bool = False) -> bool | None:
         """Deliver a job as a real user turn, holding if one is running.
