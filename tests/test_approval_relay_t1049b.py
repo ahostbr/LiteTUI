@@ -256,13 +256,51 @@ async def test_REFUSE_agent_launched_without_a_spawner_stops_and_logs_never_a_hu
 
 
 @pytest.mark.asyncio
-async def test_HAND_ryans_unmarked_launch_refuses_ONE_action_logs_and_goes_on(wire, tmp_path):
-    """Marquee Q1: (d) keeps refuse-one-action; it gains only the log."""
+@pytest.mark.parametrize("answer, result_ok, stops", [
+    (m.tool_approval.ONCE, True, False),     # a person said yes: the action proceeds
+    (m.tool_approval.DENIED, False, True),   # DENY STOPS THE TURN (user, 2026-08-24)
+])
+async def test_HAND_ryans_unmarked_launch_asks_the_dialog_on_an_interactive_seat(
+        wire, tmp_path, monkeypatch, answer, result_ok, stops):
+    """Ryan 2026-12-08 ruling on the old reds: "D4(b) wins". Presence is a
+    property of the SEAT, not of the message's origin: an INTERACTIVE seat with
+    a local UI ASKS at the dialog on an unattended turn, Owner's unmarked
+    launch included (route hand). Marquee Q1's in-words refuse-one-action
+    survives HEADLESS only — pinned below. The route-hand no_spawner log is
+    untouched by the ruling: it fires before the ask."""
     a = _seat(spawner=None, agent_launched=False)
+    state = wire(a)
+    asked = []
+
+    async def dialog(_app, _body, **_k):
+        asked.append(True)
+        return answer
+
+    monkeypatch.setattr(m, "show_dialog", dialog)
+    result = await _door(a, tmp_path, "scheduled")
+    assert asked == [True], "the interactive seat must ASK, not refuse in words"
+    if result_ok:
+        assert result is None
+    else:
+        text, ok = result
+        assert ok is False and isinstance(text, str) and text
+        assert a._stop_reason == "[stopped — you denied bash]"
+    assert a._stop_requested is stops
+    assert [kw["status"] for kw in _relay_log(state)] == ["no_spawner"]
+
+
+@pytest.mark.asyncio
+async def test_HAND_ryans_unmarked_launch_headless_refuses_in_words_and_goes_on(wire, tmp_path):
+    """The Q1 arm where D4(b) does not reach: a HEADLESS seat has no keyboard,
+    so the unattended turn keeps the in-words refusal and the rest of the turn
+    goes on. (c, 2026-12-08): the refusal names the deciding signals."""
+    a = _seat(spawner=None, agent_launched=False, rpc=True)
     state = wire(a)
     text, ok = await _door(a, tmp_path, "scheduled")
     assert ok is False and not a._stop_requested
     assert "nobody is here to confirm" in text
+    assert "source=scheduled" in text and "route=hand" in text
+    assert state["sent"] == []
     assert [kw["status"] for kw in _relay_log(state)] == ["no_spawner"]
 
 
@@ -284,11 +322,40 @@ async def test_CONTROL_HAND_typed_still_gets_the_modal(monkeypatch, tmp_path):
 # ── Owner's own: unchanged, and out of B ─────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_CONTROL_ryans_own_unattended_is_refused_with_no_relay_no_log_no_stop(wire, tmp_path):
+async def test_CONTROL_ryans_own_interactive_asks_the_dialog_no_relay_no_log(wire, tmp_path, monkeypatch):
+    """Ryan 2026-12-08 ruling on the old reds: "D4(b) wins". Owner's own seat
+    (route own) with a local UI ASKS at the dialog on an unattended turn —
+    presence is a property of the SEAT, and a 3 AM cron on such a seat waits
+    on the dialog (the accepted trade-off, D4(b) comment). No relay send and
+    no log: route own is neither hand nor host."""
     a = _ryans(_seat(spawner=SPAWNER))
     state = wire(a)
+    asked = []
+
+    async def dialog(_app, _body, **_k):
+        asked.append(True)
+        return m.tool_approval.DENIED
+
+    monkeypatch.setattr(m, "show_dialog", dialog)
     text, ok = await _door(a, tmp_path, "scheduled")
-    assert ok is False and not a._stop_requested and "nobody is here to confirm" in text
+    assert asked == [True], "the interactive seat must ASK, not refuse in words"
+    assert ok is False and isinstance(text, str) and text
+    assert a._stop_requested
+    assert a._stop_reason == "[stopped — you denied bash]"
+    assert state["sent"] == [] and _relay_log(state) == []
+
+
+@pytest.mark.asyncio
+async def test_CONTROL_ryans_own_headless_refuses_in_words_no_relay_no_log(wire, tmp_path):
+    """The headless arm D4(b) leaves alone: no keyboard, so the unattended
+    turn keeps the in-words refusal and goes on — no stop, no relay, no log.
+    (c, 2026-12-08): the refusal names the deciding signals."""
+    a = _ryans(_seat(spawner=SPAWNER, rpc=True))
+    state = wire(a)
+    text, ok = await _door(a, tmp_path, "scheduled")
+    assert ok is False and not a._stop_requested
+    assert "nobody is here to confirm" in text
+    assert "source=scheduled" in text and "route=own" in text
     assert state["sent"] == [] and _relay_log(state) == []
 
 
