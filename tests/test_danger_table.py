@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from litetui import tool_policy as tp
+from litetui.tool_approval import ONCE
 
 WS = Path("C:/work/project") if Path("C:/").exists() else Path("/work/project")
 
@@ -339,7 +340,7 @@ def test_the_store_write_floor_holds_under_every_profile(tmp_path, profile):
 
 # ── unattended: keep the powers, refuse only what needs a person ─────────────
 
-def _app(source):
+def _app(source, *, profile=tp.INTERACTIVE, rpc=False, confirm=None):
     import types
 
     from litetui.app import LiteTUI
@@ -348,9 +349,21 @@ def _app(source):
     # T1049-B: a seat nobody launched as an agent (confirm_route "hand"), so the
     # unattended refusal under test is the one it reaches; the double's unknown
     # launch would otherwise take the fail-safe "refuse" route.
-    app = SimpleNamespace(settings=Settings(tool_policy_profile=tp.INTERACTIVE),
-                          _active_tool_profile=tp.INTERACTIVE, _hook_source=source, convo_dir=None, _rpc=False,
-                          _agent_launched=False)
+    #
+    # D4(b) knobs (2026-12-08): `profile` picks the seat's authority level,
+    # `rpc` marks it headless (T572's own headless marker), and `confirm`
+    # attaches the push_screen_wait door seam the wiring suite uses -- an
+    # interactive seat with a keyboard now ASKS on unattended turns, so the
+    # ask arm needs somewhere for the dialog to land.
+    app = SimpleNamespace(settings=Settings(tool_policy_profile=profile),
+                          _active_tool_profile=profile, _hook_source=source, convo_dir=None, _rpc=rpc,
+                          _agent_launched=False,
+                          # T1124: visible approval waits -- this double has no
+                          # card, so the wait lifecycle is a no-op.
+                          _begin_wait=lambda owner, reason: None,
+                          _end_wait=lambda token: None)
+    if confirm is not None:
+        app.push_screen_wait = confirm
     # 🔴 THE DOUBLE CARRIES THE REAL DECISION STEP. `_authorize_action`
     # delegates the evaluate call to `_policy_decision` (extracted in T1455-A);
     # a double written before that extraction raises AttributeError on every
@@ -368,7 +381,11 @@ def _authorize(app, command, shell="bash"):
 
 @pytest.mark.parametrize("source", sorted(tp.UNATTENDED_SOURCES))
 def test_an_unattended_turn_is_refused_only_the_dangerous_action(source):
-    app = _app(source)
+    # D4(b) moved this seat's family: an INTERACTIVE seat with a keyboard now
+    # ASKS on an unattended turn (see test_an_interactive_seat_asks...). The
+    # refusal arm is proven here on a HEADLESS seat -- a keyboard dialog there
+    # waits on nobody (T572), so the in-words refusal is its only door.
+    app = _app(source, rpc=True)
     text, ok = _authorize(app, "Remove-Item build -Recurse")
     assert ok is False
     assert "needs a person's OK (deletion) and nobody is here to confirm" in text
@@ -377,11 +394,45 @@ def test_an_unattended_turn_is_refused_only_the_dangerous_action(source):
     assert _authorize(app, "git status") is None  # authorized: the turn keeps interactive's powers
 
 
+@pytest.mark.parametrize("source", sorted(tp.UNATTENDED_SOURCES))
+def test_an_interactive_seat_asks_instead_of_refusing(source):
+    # D4(b), Ryan 2026-12-08: "Interactive seat asks". Presence is a property
+    # of the SEAT, not of the message's origin: an INTERACTIVE seat with a
+    # local (non-headless) UI falls through to the approval dialog on an
+    # unattended turn. Accepted trade-off: a 3 AM cron on such a seat waits
+    # on the dialog. The seat keeps its interactive powers either way.
+    asked = []
+
+    async def confirm(screen):
+        asked.append(screen)
+        return ONCE
+
+    app = _app(source, confirm=confirm)
+    # The authorized path returns None (the refusal path returns (text, False)).
+    assert _authorize(app, "Remove-Item build -Recurse") is None
+    assert len(asked) == 1, "the dialog must have been asked exactly once"
+    assert not getattr(app, "_stop_requested", False), "an asked-and-approved turn goes on"
+    assert _authorize(app, "git status") is None
+
+
+@pytest.mark.parametrize("source", sorted(tp.UNATTENDED_SOURCES))
+def test_a_non_interactive_seat_keeps_the_refusal(source):
+    # D4(b) arm R, second half: the fall-through is INTERACTIVE-only. Strict
+    # supervision keeps refusing unattended turns in words -- and says which
+    # level decided (c rides along).
+    app = _app(source, profile=tp.STRICT)
+    text, ok = _authorize(app, "Remove-Item build -Recurse")
+    assert ok is False
+    assert "needs a person's OK (deletion)" in text
+    assert "level=strict" in text
+
+
 def test_the_unattended_refusal_names_its_deciding_signals():
     # (c, 2026-12-08): the refusal says WHICH signals decided it -- the turn's
     # source label, the confirm route, and the profile behind the CONFIRM --
     # so the model reads the authority that refused instead of guessing.
-    app = _app("scheduled")
+    # Headless seat: D4(b) keeps the refusal for it at interactive.
+    app = _app("scheduled", rpc=True)
     text, ok = _authorize(app, "Remove-Item build -Recurse")
     assert ok is False
     assert "source=scheduled" in text
@@ -393,7 +444,7 @@ def test_an_unrepresented_shape_refusal_is_deterministic_and_offers_the_rewrite(
     # D2, 2026-12-08: the UNKNOWN_SHAPE text says retrying the same command
     # cannot change the answer, and what to do instead (the model used to
     # retry the same shell six times before the inbox rule existed).
-    app = _app("harness")
+    app = _app("harness", rpc=True)
     text, ok = _authorize(app, "echo a || echo b")
     assert ok is False
     assert tp.UNKNOWN_SHAPE in text

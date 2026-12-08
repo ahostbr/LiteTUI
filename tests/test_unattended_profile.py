@@ -182,33 +182,50 @@ def test_the_default_can_never_CONSTRUCT_a_modal():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", sorted(tool_policy.UNATTENDED_SOURCES))
 @pytest.mark.parametrize("name", tool_policy.PROFILE_NAMES)
-async def test_an_unattended_CONFIRM_is_refused_in_words_never_a_modal(
+async def test_an_unattended_CONFIRM_is_refused_in_words_or_asked_once(
         monkeypatch, name, source):
-    """The replacement for the read-only floor (the user 2026-09-24).
+    """The replacement for the read-only floor (the user 2026-09-24), UPDATED
+    by D4(b) (Ryan 2026-12-08: "Interactive seat asks").
 
     Every profile, every unattended source, the one tool that forces a
-    prompt (an undeclared MCP tool). The outcome is ALLOW (autonomous) or a
-    refusal that says why -- the dialog door is booby-trapped, so a modal
-    cannot be how this passes.
+    prompt (an undeclared MCP tool). The outcome is a property of the SEAT,
+    not of the message's origin:
+
+      - an EMPTY confirm set (autonomous): ALLOW -- no door is constructed;
+      - INTERACTIVE with a local UI: the approval dialog ASKS, exactly once
+        (presence may be a person watching the seat on a turn they did not
+        type; the accepted trade-off is a 3 AM cron waiting on it);
+      - any other confirming profile (strict): the worded refusal, because
+        the fall-through is INTERACTIVE-only.
+
+    A headless seat keeps the refusal too -- asserted in test_tool_policy_wiring
+    (test_denied_modal...), whose double can mark _rpc; owned_app cannot.
     """
     from litetui import app as app_mod
+    from litetui.tool_approval import ONCE
 
-    def _no_modal(*_a, **_k):
-        raise AssertionError(f"{name}/{source} opened a modal nobody can answer")
+    asked = []
 
-    monkeypatch.setattr(app_mod, "show_dialog", _no_modal)
+    async def _ask_dialog(*_a, **_k):
+        asked.append(name)
+        return ONCE  # a person watching answers yes; the arm only pins THAT it asked
+
+    monkeypatch.setattr(app_mod, "show_dialog", _ask_dialog)
     app = _ryans(owned_app())
     app._active_tool_profile = name
     app._hook_source = source
     refusal = await app._authorize_action(
         "mcp_probe", {"anything": 1}, tool_policy.MCP_UNKNOWN_POLICY)
-    if tool_policy.PROFILES[name].confirm:
+    if not tool_policy.PROFILES[name].confirm:
+        assert refusal is None
+    elif name == INTERACTIVE:
+        assert asked == [name], "an interactive seat must ask exactly once"
+        assert refusal is None
+    else:
         text, ok = refusal
         assert not ok
         assert "nobody is here to confirm" in text
         assert tool_policy.UNDECLARED in text
-    else:
-        assert refusal is None
 
 
 def test_an_explicitly_chosen_interactive_KEEPS_interactive_unattended():
