@@ -3421,7 +3421,11 @@ class LiteTUI(App):
             if route != "host" and source in tool_policy.UNATTENDED_SOURCES:
                 if route == "hand":  # Marquee Q1: Owner's unmarked launch gains the log only
                     approval_relay.record(self, "no_spawner", name, source)
-                return tool_denied("profile", app=self, name=name, reason=tool_policy.unattended_refusal(decision)), False
+                # (c, 2026-12-08): the refusal names the signals that decided
+                # it -- source, route; the profile rides on `decision`.
+                return tool_denied("profile", app=self, name=name,
+                                   reason=tool_policy.unattended_refusal(
+                                       decision, source=source, route=route)), False
             # Sidebar or modal, decided by the setting. `show_dialog` — not
             # `open_dialog` — because this frame ALREADY awaits, and the whole
             # turn is blocked on the answer. It returns the body's value, or

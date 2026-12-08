@@ -259,11 +259,31 @@ def inbox_turn_rule(route: str, spawner_id: str | None = None) -> str:
     return INBOX_TURN_RULE
 
 
-def unattended_refusal(decision: PolicyDecision) -> str:
+def unattended_refusal(decision: PolicyDecision, *, source: str | None = None,
+                       route: str | None = None) -> str:
     """The sentence an unattended turn gets instead of a modal. The rest of the
-    turn proceeds; the model is told to leave the action for a person."""
+    turn proceeds; the model is told to leave the action for a person.
+
+    (c, 2026-12-08): the refusal NAMES THE DECIDING SIGNALS -- the turn's
+    source label, the confirm route, and the profile behind the CONFIRM
+    (``decision.profile``, the one ``evaluate`` actually resolved) -- so the
+    model reads which authority refused instead of guessing from the danger
+    class alone.
+
+    D2, 2026-12-08: an unrepresented shape (``UNKNOWN_SHAPE``, defined below)
+    says so plainly and DETERMINISTICALLY: retrying the same command cannot
+    change the answer, because the scanner cannot represent it. The model used
+    to retry the same shell six times; the text now offers the rewrite.
+    """
     what = decision.danger or "a sensitive action"
-    return f"needs a person's OK ({what}) and nobody is here to confirm; leave it for them"
+    if what == UNKNOWN_SHAPE:
+        what += (" -- deterministic: the same command will be refused again; "
+                 "the scanner cannot represent it, so rewrite it as plain "
+                 "literal commands, or use read/grep instead")
+    signals = (f"source={source or 'unknown'}, route={route or 'unknown'}, "
+               f"level={decision.profile}")
+    return (f"needs a person's OK ({what}) and nobody is here to confirm; "
+            f"leave it for them [decided by: {signals}]")
 
 
 def stops_you(profile_name: str) -> bool:
@@ -1243,6 +1263,18 @@ _NEVER_SCOPED = re.compile(
     r"|\bgit\b[^;&|]*\bbranch\b[^;&|]*(?:\s-[a-z]*d[a-z]*\b|--delete\b)"
 )
 
+#: D4(a) (2026-12-08): the DANGER_TABLE row the writer verbs share.
+#: Set-Content/Add-Content/Out-File join the output exemption when their target
+#: is a LITERAL under a trusted root, proved per-part exactly like redirects
+#: and tee. The row's other verbs NEVER join: copy/move decide WHICH files
+#: exist, not merely where output lands (the ruling is explicit), and `sed -i`
+#: edits in place. `new-item`/`ni` are already fail-closed in the per-part
+#: verb set below; `sed` without -i writes nothing and keeps its old shape.
+_WRITER_ROW = next(index for index, (label, pattern) in enumerate(DANGER_TABLE)
+                   if label == OVERWRITE and "set-content" in pattern)
+_WRITERS_PROVEN = frozenset({"set-content", "add-content", "out-file"})
+_WRITERS_NEVER = frozenset({"copy-item", "move-item", "cp", "mv", "copy", "move"})
+
 
 def _powershell_output_allows(args: Mapping[str, object], workspace: Path,
                               seat_name: str | None, shell: str | None) -> bool:
@@ -1256,7 +1288,8 @@ def _powershell_output_allows(args: Mapping[str, object], workspace: Path,
         return False
     command = str(args.get("command") or "")
     hits = list(_iter_danger(command, workspace, shell))
-    if not hits or any(label != OVERWRITE or index not in {-3, -6} for label, index in hits):
+    if not hits or any(label != OVERWRITE or index not in {-3, -6, _WRITER_ROW}
+                       for label, index in hits):
         return False
     roots, variables = worktree_scope.output_context(workspace, seat_name)
     if not roots:
@@ -1284,6 +1317,56 @@ def _powershell_output_allows(args: Mapping[str, object], workspace: Path,
     def safe(raw: str) -> bool:
         target = path_value(raw)
         return target is not None and any(_inside(target, root.resolve()) for root in roots)
+
+    def writer_proved(operands: list[str]) -> bool:
+        """D4(a): prove an UNAMBIGUOUS literal path for a writer verb.
+
+        Conservative cmdlet binding, same philosophy as the rest of this
+        proof: only shapes the scanner can represent without speculating.
+        A full-name path parameter (-Path/-LiteralPath/-FilePath, or its
+        `=` spelling) proves its token; otherwise exactly ONE bare
+        positional proves (two or more could be a path array or path plus
+        content text). Data parameters (-Value/-InputObject/-Encoding/...)
+        are skipped as content, boolean flags as flags; anything else --
+        an unknown parameter, a named path AND bare positionals -- is an
+        unrepresented binding and stays unproved.
+        """
+        path_token: str | None = None
+        positionals: list[str] = []
+        i, n = 0, len(operands)
+        while i < n:
+            a = operands[i]
+            if a.startswith("-") and len(a) > 1:
+                pname, _, inline = a[1:].partition("=")
+                pname = pname.lower()
+                if pname in {"path", "literalpath", "filepath"}:
+                    if path_token is not None:
+                        return False  # duplicate path parameters
+                    if inline:
+                        path_token = inline
+                    elif i + 1 < n:
+                        i += 1
+                        path_token = operands[i]
+                    else:
+                        return False  # parameter with nothing to bind
+                elif pname in {"value", "inputobject", "encoding", "width",
+                               "delimiter"}:
+                    if not inline and i + 1 < n:
+                        i += 1  # its token is data, not a target
+                elif pname in {"append", "nonewline", "passthru", "force"}:
+                    pass  # boolean flags
+                else:
+                    return False  # unknown parameter: binding is not represented
+            else:
+                positionals.append(a)
+            i += 1
+        if path_token is None:
+            if len(positionals) != 1:
+                return False
+            path_token = positionals[0]
+        elif positionals:
+            return False  # named path AND bare positionals: not represented
+        return safe(path_token)
 
     found = False
     for part in parts:
@@ -1362,6 +1445,17 @@ def _powershell_output_allows(args: Mapping[str, object], workspace: Path,
             if len(operands) != 1 or not safe(operands[0]):
                 return False
             found = True
+        if head in _WRITERS_PROVEN:
+            # D4(a): the writer verbs prove their target like redirects do.
+            if not writer_proved(argv[1:]):
+                return False
+            found = True
+        elif head in _WRITERS_NEVER or (
+                head == "sed" and any(re.match(r"(?i)-i(\b|\.)", a) for a in argv[1:])):
+            # The ruling is explicit: copy/move decide WHICH files exist and
+            # never gain the exemption; `sed -i` edits in place. Bare `sed`
+            # (no danger hit at all) keeps its old shape.
+            return False
     return found
 
 

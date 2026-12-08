@@ -340,14 +340,24 @@ def test_the_store_write_floor_holds_under_every_profile(tmp_path, profile):
 # ── unattended: keep the powers, refuse only what needs a person ─────────────
 
 def _app(source):
+    import types
+
+    from litetui.app import LiteTUI
     from litetui.settings import Settings
 
     # T1049-B: a seat nobody launched as an agent (confirm_route "hand"), so the
     # unattended refusal under test is the one it reaches; the double's unknown
     # launch would otherwise take the fail-safe "refuse" route.
-    return SimpleNamespace(settings=Settings(tool_policy_profile=tp.INTERACTIVE),
-                           _active_tool_profile=tp.INTERACTIVE, _hook_source=source, convo_dir=None, _rpc=False,
-                           _agent_launched=False)
+    app = SimpleNamespace(settings=Settings(tool_policy_profile=tp.INTERACTIVE),
+                          _active_tool_profile=tp.INTERACTIVE, _hook_source=source, convo_dir=None, _rpc=False,
+                          _agent_launched=False)
+    # 🔴 THE DOUBLE CARRIES THE REAL DECISION STEP. `_authorize_action`
+    # delegates the evaluate call to `_policy_decision` (extracted in T1455-A);
+    # a double written before that extraction raises AttributeError on every
+    # call, which is how the unattended tests below went red on develop
+    # (found 2026-12-08 while adding (c); binding it here repairs them too).
+    app._policy_decision = types.MethodType(LiteTUI._policy_decision, app)
+    return app
 
 
 def _authorize(app, command, shell="bash"):
@@ -365,6 +375,30 @@ def test_an_unattended_turn_is_refused_only_the_dangerous_action(source):
     assert "Nothing ran" in text
     assert not getattr(app, "_stop_requested", False), "the rest of the turn must go on"
     assert _authorize(app, "git status") is None  # authorized: the turn keeps interactive's powers
+
+
+def test_the_unattended_refusal_names_its_deciding_signals():
+    # (c, 2026-12-08): the refusal says WHICH signals decided it -- the turn's
+    # source label, the confirm route, and the profile behind the CONFIRM --
+    # so the model reads the authority that refused instead of guessing.
+    app = _app("scheduled")
+    text, ok = _authorize(app, "Remove-Item build -Recurse")
+    assert ok is False
+    assert "source=scheduled" in text
+    assert "route=hand" in text          # the double is an unmarked hand launch
+    assert "level=interactive" in text   # decision.profile: the CONFIRMer
+
+
+def test_an_unrepresented_shape_refusal_is_deterministic_and_offers_the_rewrite():
+    # D2, 2026-12-08: the UNKNOWN_SHAPE text says retrying the same command
+    # cannot change the answer, and what to do instead (the model used to
+    # retry the same shell six times before the inbox rule existed).
+    app = _app("harness")
+    text, ok = _authorize(app, "echo a || echo b")
+    assert ok is False
+    assert tp.UNKNOWN_SHAPE in text
+    assert "deterministic" in text
+    assert "read/grep" in text
 
 
 @pytest.mark.parametrize("shell,command", [
