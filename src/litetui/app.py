@@ -4123,10 +4123,19 @@ class LiteTUI(App):
         if len(text) > cap:
             where = (f"Read {p} with the read tool for the rest." if owner_dir is not None
                      else f"Move detail into {paths.MEMORIES_DIR}/ and leave pointers here.")
+            # Keep the head AND the tail: these files grow by appending, so the
+            # newest entries (a handoff's last rows, NOW.md's latest state) sit
+            # at the END. Cutting the tail dropped exactly what a resuming seat
+            # needs most (harness review A1, 2026-12-07). The head keeps the
+            # title and standing rules; the cut comes out of the middle.
+            head = cap // 4
+            tail = cap - head
             text = (
-                text[:cap]
-                + f"\n\n[... truncated at {cap} chars — {name} is too long to inject "
-                f"in full. {where}]"
+                text[:head]
+                + f"\n\n[... truncated at {cap} chars: {len(text) - cap} chars cut from the "
+                f"middle of {name}, which is too long to inject in full; the start and the "
+                f"newest end are kept. {where}]\n\n"
+                + text[-tail:]
             )
         return text
 

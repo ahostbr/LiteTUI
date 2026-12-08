@@ -265,23 +265,40 @@ def test_without_owner_mode_the_agent_home_files_are_injected_as_before(make_app
 
 
 def test_caps_cut_each_file_with_the_truncation_note(make_app, owner_dir):
-    (owner_dir / "SOUL.md").write_text("S" * 9000, encoding="utf-8")
-    (owner_dir / "NOW.md").write_text("N" * 7000, encoding="utf-8")
-    (owner_dir / "DOMAIN.md").write_text("D" * 31000, encoding="utf-8")
+    # Each file: a head marker, filler, the newest entry at the very end.
+    for name, size in (("SOUL.md", 9000), ("NOW.md", 7000), ("DOMAIN.md", 31000)):
+        filler = "x" * (size - len("HEAD-" + name) - len("NEWEST-" + name))
+        (owner_dir / name).write_text("HEAD-" + name + filler + "NEWEST-" + name, encoding="utf-8")
     app = make_app()
     block = appsvc.store_block(app)
-    assert "S" * 8000 in block and "S" * 8001 not in block
-    assert "N" * 6000 in block and "N" * 6001 not in block
-    assert "D" * 30000 in block and "D" * 30001 not in block
+    for name, cap in (("SOUL.md", 8000), ("NOW.md", 6000), ("DOMAIN.md", 30000)):
+        assert "HEAD-" + name in block, "the start is kept"
+        assert "NEWEST-" + name in block, "the newest end is kept (A1)"
+    # The kept content stays within the cap: the filler run is cut.
+    assert "x" * 30000 not in block
     assert block.count("truncated at") == 3
     assert str(owner_dir / "DOMAIN.md") in block, "the note names the file to read for the rest"
+
+
+def test_the_cut_keeps_exactly_cap_chars_of_content(make_app, owner_dir):
+    (owner_dir / "SOUL.md").write_text("".join(chr(65 + i % 26) for i in range(9000)), encoding="utf-8")
+    app = make_app()
+    body = app._read_store_file("SOUL.md", 8000)
+    original = (owner_dir / "SOUL.md").read_text(encoding="utf-8")
+    head, _, rest = body.partition("\n\n[... truncated at")
+    tail = rest.split("]\n\n", 1)[1]
+    assert original.startswith(head) and original.endswith(tail)
+    assert len(head) + len(tail) == 8000
+    assert "1000 chars cut from the middle" in body
 
 
 def test_the_domain_cap_is_a_setting(make_app, owner_dir):
     (owner_dir / "DOMAIN.md").write_text("D" * 500, encoding="utf-8")
     app = make_app(owner_domain_cap=100)
     block = appsvc.store_block(app)
-    assert "D" * 100 in block and "D" * 101 not in block
+    # Cap 100 = a 25-char head + a 75-char tail around the note.
+    assert "D" * 75 in block and "D" * 76 not in block
+    assert "400 chars cut from the middle" in block
 
 
 def test_the_default_domain_cap_is_thirty_thousand():
