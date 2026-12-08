@@ -32,7 +32,7 @@ def _host(policy, run, *, profile=INTERACTIVE, approve=ONCE):
         seen.append(screen)
         return approve
 
-    return SimpleNamespace(
+    host = SimpleNamespace(
         # T073 put a toggle check ahead of the policy gate, so a host that
         # models the POLICY path has to say tools are on. Stated rather than
         # defaulted: `_execute_tool` reads the attribute directly instead of
@@ -80,7 +80,15 @@ def _host(policy, run, *, profile=INTERACTIVE, approve=ONCE):
         # pass-through: none of these tools is a chrome shot, so staging is
         # a no-op by construction.
         _maybe_stage_shot=lambda name, args, result: result,
-    ), seen
+    )
+    # Test-only repair (2026-12-08, same lineage as test_deny_floor's _Seat):
+    # `_authorize_action` delegates the evaluate call to `_policy_decision`
+    # (T1455-A extraction); this double predates the extraction, which is how
+    # the wiring tests went red on develop. Bind the REAL method -- everything
+    # it reads off self is present on this host or getattr-guarded.
+    import types
+    host._policy_decision = types.MethodType(app_mod.LiteTUI._policy_decision, host)
+    return host, seen
 
 
 @pytest.mark.asyncio

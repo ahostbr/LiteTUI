@@ -273,6 +273,16 @@ class _Seat:
     def __init__(self, **kw):
         self.__dict__.update(kw)
 
+    def _policy_decision(self, name, args, policy, *, profile=None, workspace=None):
+        # Test-only repair (2026-12-08, found while adding (c)): `_authorize_action`
+        # delegates the evaluate call to `_policy_decision` (T1455-A extraction);
+        # this double predates the extraction and lacks it, which is how the
+        # unattended-floor tests went red on develop. Bind the REAL method --
+        # everything it reads off self is present on this seat or getattr-guarded.
+        from litetui import app as app_mod
+        return app_mod.LiteTUI._policy_decision(self, name, args, policy,
+                                                profile=profile, workspace=workspace)
+
 
 def _deliver_inbox(seat, monkeypatch):
     """The real inbox door (`_deliver_inbox`) and the real turn start
