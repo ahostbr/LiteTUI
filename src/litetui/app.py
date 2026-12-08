@@ -3452,7 +3452,23 @@ class LiteTUI(App):
             if route != "host" and source in tool_policy.UNATTENDED_SOURCES:
                 if route == "hand":  # Marquee Q1: Owner's unmarked launch gains the log only
                     approval_relay.record(self, "no_spawner", name, source)
-                return tool_denied("profile", app=self, name=name, reason=tool_policy.unattended_refusal(decision)), False
+                # D4(b) (Ryan 2026-12-08: "Interactive seat asks"): presence is
+                # a property of the SEAT, not of the message's origin. An
+                # INTERACTIVE seat with a local (non-headless) UI FALLS THROUGH
+                # to the dialog below on an unattended turn -- someone may be
+                # watching the seat even though this turn was not typed.
+                # Accepted trade-off: a 3 AM cron on such a seat waits on the
+                # dialog. HEADLESS (_rpc -- T572's own marker) keeps the
+                # in-words refusal: a keyboard dialog there waits on nobody.
+                # Spawnerless seats never reach this branch (route refuse /
+                # spawner answered above); any other profile level keeps the
+                # refusal -- the fall-through is INTERACTIVE-only.
+                if getattr(self, "_rpc", False) or decision.profile != tool_policy.INTERACTIVE:
+                    # (c, 2026-12-08): the refusal names the signals that decided
+                    # it -- source, route; the profile rides on `decision`.
+                    return tool_denied("profile", app=self, name=name,
+                                       reason=tool_policy.unattended_refusal(
+                                           decision, source=source, route=route)), False
             # Sidebar or modal, decided by the setting. `show_dialog` — not
             # `open_dialog` — because this frame ALREADY awaits, and the whole
             # turn is blocked on the answer. It returns the body's value, or

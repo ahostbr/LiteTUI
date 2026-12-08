@@ -32,7 +32,7 @@ def _host(policy, run, *, profile=INTERACTIVE, approve=ONCE):
         seen.append(screen)
         return approve
 
-    return SimpleNamespace(
+    host = SimpleNamespace(
         # T073 put a toggle check ahead of the policy gate, so a host that
         # models the POLICY path has to say tools are on. Stated rather than
         # defaulted: `_execute_tool` reads the attribute directly instead of
@@ -80,7 +80,15 @@ def _host(policy, run, *, profile=INTERACTIVE, approve=ONCE):
         # pass-through: none of these tools is a chrome shot, so staging is
         # a no-op by construction.
         _maybe_stage_shot=lambda name, args, result: result,
-    ), seen
+    )
+    # Test-only repair (2026-12-08, same lineage as test_deny_floor's _Seat):
+    # `_authorize_action` delegates the evaluate call to `_policy_decision`
+    # (T1455-A extraction); this double predates the extraction, which is how
+    # the wiring tests went red on develop. Bind the REAL method -- everything
+    # it reads off self is present on this host or getattr-guarded.
+    import types
+    host._policy_decision = types.MethodType(app_mod.LiteTUI._policy_decision, host)
+    return host, seen
 
 
 @pytest.mark.asyncio
@@ -174,14 +182,17 @@ async def test_interactive_destructive_shell_call_still_requires_one_host_decisi
 
 
 @pytest.mark.asyncio
-async def test_denied_modal_and_unattended_confirm_never_execute(monkeypatch, tmp_path):
+async def test_denied_modal_and_unattended_confirm_asks_or_refuses_by_seat(monkeypatch, tmp_path):
     """Was `..._and_scheduled_profile_never_execute`. The `scheduled` read-only
     floor is gone (the user 2026-09-24: "remove scheduled completely it makes no
     sense to me ... make interactive ask only for dangerous cmds any deletions
     or zip expansions weird procc runs that arent its tools and dangerous cmds
     threw PS and bash"). Its replacement is asserted here: an unattended turn
-    KEEPS interactive -- ordinary calls run -- and only a CONFIRM, which nobody
-    can answer, is refused in words, with no modal.
+    KEEPS interactive -- ordinary calls run -- and, UPDATED by D4(b) (Ryan
+    2026-12-08: "Interactive seat asks"), an unattended CONFIRM on an
+    INTERACTIVE seat with a keyboard ASKS exactly once, its answer deciding;
+    the worded refusal is the HEADLESS seat's door (a keyboard dialog there
+    waits on nobody, T572).
 
     T0246: judged against a workspace that is not the seat's own worktree (see
     the sibling test), so a checkout inside a linked worktree cannot change it."""
@@ -199,26 +210,49 @@ async def test_denied_modal_and_unattended_confirm_never_execute(monkeypatch, tm
     assert not ok and "denied by user" in result
     assert len(screens) == 1 and called == []
 
+    # D4(b): the unattended turn on an INTERACTIVE seat with a keyboard ASKS
+    # -- presence is a property of the seat, not of the message's origin. The
+    # asked dialog's answer decides, exactly as for a typed turn.
     unattended, unattended_screens = _host(
         SHELL_POLICY,
         lambda args: called.append(args) or "ran",
         profile=INTERACTIVE,
-        approve=ONCE,  # a modal, if one opened, would approve: it must not open
+        approve=ONCE,
     )
     unattended._hook_source = "harness"
     result, ok = await app_mod.LiteTUI._execute_tool(
         unattended, "powershell", {"command": "rm -rf ./build"}
     )
-    assert not ok and "nobody is here to confirm" in result
-    assert "deletion" in result
-    assert unattended_screens == [] and called == []
+    assert (result, ok) == ("ran", True)
+    assert len(unattended_screens) == 1 and isinstance(unattended_screens[0], ToolApprovalScreen)
+    assert called == [{"command": "rm -rf ./build"}]
 
-    # CONTROL: the same unattended turn still has interactive's powers.
+    # CONTROL: the same unattended turn still has interactive's powers -- and
+    # an ordinary read never constructs the dialog.
     result, ok = await app_mod.LiteTUI._execute_tool(
         unattended, "powershell", {"command": "git status"}
     )
     assert (result, ok) == ("ran", True)
-    assert unattended_screens == []
+    assert len(unattended_screens) == 1, "the ordinary read must not ask again"
+
+    # The refusal arm survives on a HEADLESS seat: a keyboard dialog there
+    # waits on nobody (T572), so an unattended CONFIRM is refused in words.
+    headless, headless_screens = _host(
+        SHELL_POLICY,
+        lambda args: called.append(args) or "ran",
+        profile=INTERACTIVE,
+        approve=ONCE,  # a modal, if one opened, would approve: it must not open
+    )
+    headless._rpc = True
+    headless._hook_source = "harness"
+    before_headless = list(called)
+    result, ok = await app_mod.LiteTUI._execute_tool(
+        headless, "powershell", {"command": "rm -rf ./build"}
+    )
+    assert not ok and "nobody is here to confirm" in result
+    assert "deletion" in result
+    assert headless_screens == []
+    assert called == before_headless, "the headless refusal must run nothing"
 
 
 def test_a_cron_turn_runs_at_its_JOBS_recorded_level_whatever_the_conversation_is_set_to(monkeypatch):

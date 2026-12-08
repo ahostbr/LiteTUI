@@ -125,3 +125,91 @@ def test_card_scratch_derived_from_own_tree_only(paths, monkeypatch):
     monkeypatch.setattr(worktree_scope, 'own_roots', lambda *args: [foreign])
     roots, _ = worktree_scope.output_context(root, None)
     assert foreign.parent not in roots
+
+
+# ── D4(a) (2026-12-08): the writer verbs join the output exemption ──────────
+# Sender ruling: Set-Content / Add-Content / Out-File with LITERAL targets
+# under a trusted root are exempt like `>` redirects and tee; copy/move are
+# NEVER exempt; variable or ambiguous targets still confirm.
+
+WRITER_POSITIVES = [
+    'Set-Content -Path "{p}" -Value "x"',
+    'Set-Content -LiteralPath "{p}" -Value "x"',
+    'Set-Content "{p}" -Value "x"',
+    'Set-Content -Path "{p}" -NoNewline -Value "x"',
+    'Set-Content -Path "{p}" -Encoding utf8 -Value "x"',
+    'Add-Content -Path "{p}" -Value "more"',
+    'Add-Content "{p}" -Value "more"',
+    'Out-File -FilePath "{p}" -InputObject "x"',
+    'Out-File -FilePath "{p}" -Append -InputObject "x"',
+]
+
+
+@pytest.mark.parametrize('template', WRITER_POSITIVES)
+def test_literal_writer_targets_under_trusted_roots_are_exempt(paths, template):
+    root, temp, _ = paths
+    for target in (root / 'log', temp / 'log'):
+        command = template.format(p=target.as_posix())
+        assert decide(command, root).action == tp.ALLOW, command
+
+
+@pytest.mark.parametrize('template', WRITER_POSITIVES)
+def test_writer_targets_outside_trusted_roots_still_confirm(paths, template):
+    root, _, foreign = paths
+    command = template.format(p=(foreign / 'log').as_posix())
+    d = decide(command, root)
+    assert d.action == tp.CONFIRM, command
+
+
+def test_tracked_literal_assignment_proves_a_writer_target(paths):
+    root, temp, _ = paths
+    # Double-quoted content: the pre-existing mixed-quote guard ("$" and "'"
+    # in one part, without an assignment fullmatch) is deliberately NOT
+    # relaxed here -- decoding erases whether $ was quoted or escaped.
+    command = f'$log=\'{temp.as_posix()}/log\'; Set-Content -Path $log -Value "x"'
+    assert decide(command, root).action == tp.ALLOW
+
+
+NEVER_EXEMPT_WRITERS = [
+    'Copy-Item -Path "{p}" -Destination "{p}.2"',
+    'Move-Item -Path "{p}" -Destination "{p}.2"',
+    'cp "{p}" "{p}.2"',
+    'mv "{p}" "{p}.2"',
+    'New-Item -Path "{p}" -ItemType File',
+    'sed -i s/a/b/ "{p}"',
+]
+
+
+@pytest.mark.parametrize('template', NEVER_EXEMPT_WRITERS)
+def test_copy_move_and_friends_never_gain_the_exemption(paths, template):
+    root, temp, _ = paths
+    command = template.format(p=(temp / 'log').as_posix())
+    d = decide(command, root)
+    assert d.action == tp.CONFIRM, command
+    assert d.danger == tp.OVERWRITE, command
+
+
+@pytest.mark.parametrize('template', [
+    'Set-Content -Path $unknown/log -Value "x"',
+    'Set-Content -Path $env:UNKNOWN/log -Value "x"',
+    # A bare `Set-Content a b` ALONE rides the pre-existing T0246 worktree
+    # confinement (bare names, own tree) -- that exemption is out of D4(a)'s
+    # scope. The redirect pins this to the OUTPUT proof, which must refuse:
+    # two bare positionals are an unrepresented binding (path array vs
+    # path+content), so the output path cannot prove them.
+    'Set-Content a b > "{p}"',
+    'Set-Content -Path "{p}" -WeirdParam x',
+    'Set-Content -Path "{p}" -Value "x" > "{q}"',
+])
+def test_unproved_writer_targets_still_confirm(paths, template):
+    root, temp, foreign = paths
+    command = template.format(p=(temp / 'log').as_posix(),
+                              q=(foreign / 'out').as_posix())
+    assert decide(command, root).action == tp.CONFIRM, command
+
+
+def test_a_second_danger_row_defeats_the_writer_exemption(paths):
+    root, temp, _ = paths
+    command = f'Set-Content -Path "{temp.as_posix()}/log" -Value "x"; Remove-Item z'
+    d = decide(command, root)
+    assert d.action == tp.CONFIRM, command
