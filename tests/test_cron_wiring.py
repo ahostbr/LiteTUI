@@ -196,11 +196,12 @@ def test_list_reports_a_broken_schedule_instead_of_hiding_it():
 def test_list_says_when_a_seat_bound_job_cannot_fire_here():
     """T1463: the BROKEN branch above is not the only way to sit dead for weeks.
 
-    A T0495 self job fires only where BOTH recorded identities match, and
-    `_fire_job` drops every other candidate at a bare `return` — no withheld
-    line, no runtime_log record. So this list is the only place that can say
-    it. Listed beside working jobs with a plausible `next <time>`, a job bound
-    to a seat/conversation nobody is running in reads as armed while being
+    A T0495 self job fires only in its SEAT (B2-3, Ryan 2026-12-08: "Seat
+    only" — the conversation no longer gates), and `_fire_job` drops every
+    other candidate at a bare `return` — no withheld line, no runtime_log
+    record. So this list is the only place that can say it. Listed beside
+    working jobs with a plausible `next <time>`, a job bound to a seat
+    nobody is running in reads as armed while being
     dead: that is exactly how the Sentinel watch crons went unnoticed on
     2026-12-07 (enabled, valid `13,43 * * * *`, last fired 09:57, run_count 1).
     """
@@ -220,10 +221,11 @@ def test_list_says_when_a_seat_bound_job_cannot_fire_here():
     bound = next(line for line in out.splitlines() if "bbbbbbbb" in line)
     unscoped = next(line for line in out.splitlines() if "aaaaaaaa" in line)
     assert "NOT THIS SEAT" in bound, f"the seat-bound job was listed as healthy: {out!r}"
-    # Both prefixes, because the actionable half tonight was WHICH conversation:
-    # an owner that cannot be named cannot be resumed.
-    assert "11111111" in bound and "66666666" in bound, (
-        f"the marker must name the seat and conversation that own the job: {bound!r}")
+    # B2-3: the marker names the SEAT, because the seat is the scope now.
+    # The stored conversation id is provenance, not a gate — naming it as
+    # the scope would misdescribe the row.
+    assert "11111111" in bound, f"the marker must name the seat that owns the job: {bound!r}"
+    assert "66666666" not in bound, f"the marker still names the conversation: {bound!r}"
     assert "NOT THIS SEAT" not in unscoped, "a job that runs anywhere was marked too"
 
 

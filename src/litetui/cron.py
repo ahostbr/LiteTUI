@@ -170,6 +170,14 @@ class CronService:
         The tool adapter runs this on the App loop. Approval is mandatory even
         for autonomous seats; only is_ryans_own grants the direct path. A missing
         parent is never evidence of a human launch.
+
+        B2-3 (Ryan 2026-12-08: "Seat only"): the job binds the SEAT, not the
+        conversation — it fires in any conversation of this seat and dies
+        only if the seat itself is gone. Creation still requires this seat's
+        owned materialized conversation: that is provenance and the anti-
+        waiver guard, not the firing scope. New rows store no owner_convo_id;
+        existing rows keep theirs as provenance and `self_target_matches`
+        ignores it for firing (no migration rewrites user rows).
         """
         from litetui import approval_relay, tool_policy
 
@@ -207,7 +215,7 @@ class CronService:
                 "Self scheduling requires the spawning owner's approval")
             status = await approval_relay.ask_spawner(
                 app, "schedule_self", {**request, "level": level,
-                                       "owner_agent_id": agent, "owner_convo_id": convo},
+                                       "owner_agent_id": agent},
                 decision, getattr(app, "_hook_source", None))
             if status != "approved":
                 raise ValueError(approval_relay.stop_line(app, "schedule_self", status))
@@ -215,18 +223,21 @@ class CronService:
         # different seat/conversation or a changed authority context.
         if context() != (agent, convo, ceiling):
             raise ValueError("schedule_self context changed while awaiting approval")
+        # B2-3: the row stores the SEAT only — a stored conversation id would
+        # look like a gate that no longer gates.
         job = self.create(request["prompt"], request["schedule"], label=request.get("label", ""),
-                          level=level, owner_agent_id=agent, owner_convo_id=convo)
-        # B2-1: the receipt carries the owner ids, but ids alone do not say
-        # what binding MEANS — a job created here dies the moment this
-        # conversation stops running. State the consequence and the durable
-        # alternative at the moment of creation, not after the orphaning.
+                          level=level, owner_agent_id=agent)
+        # B2-1, restated under B2-3: the receipt carries the owner id, but the
+        # id alone does not say what binding MEANS. State the consequence and
+        # the unscoped alternative at the moment of creation, not after the
+        # orphaning. The wording names the SEAT and must not name the
+        # conversation as the bound scope.
         return {"id": job.id, "schedule": job.schedule, "tool_profile": job.tool_profile,
                 "owner_agent_id": job.owner_agent_id, "owner_convo_id": job.owner_convo_id,
-                "binding": (f"BOUND: fires only in seat {agent[:8]} / conversation "
-                            f"{convo[:8]}, and only while that conversation is "
-                            "running — if it stops, this job stops with it. Use "
-                            "/cron add for a job that fires in any open seat.")}
+                "binding": (f"BOUND: fires in any conversation of seat {agent[:8]} — and "
+                            "only there. The job follows the seat into later conversations "
+                            "and dies only if the seat itself is gone. Use /cron add for a "
+                            "job that fires in any seat.")}
 
     def create(self, prompt: str, schedule: str, *, label: str = "", level: str | None = None,
                owner_agent_id: str = "", owner_convo_id: str = ""):
@@ -275,8 +286,11 @@ class CronService:
             # can say it. A job listed beside working ones with a plausible
             # `next` reads as armed while being dead: that is how the Sentinel
             # watch crons went unnoticed on 2026-12-07.
-            #   1. Seat binding (T0495): a self job fires only where BOTH
-            #      recorded identities match (`self_target_matches`).
+            #   1. Seat binding (T0495; SEAT ONLY per B2-3, Ryan 2026-12-08):
+            #      a self job fires in any conversation of its bound seat
+            #      (`self_target_matches`). A legacy row's stored conversation
+            #      id is provenance, not a gate — the marker names the seat,
+            #      because naming the conversation would misdescribe the row.
             #   2. The loop guard: a loop whose `owner_convo_id` names another
             #      conversation is neither fired nor paused, because
             #      `prepare_fire` — which would pause it and SAY so — runs in
@@ -291,7 +305,7 @@ class CronService:
                 if not sched_mod.self_target_matches(
                         job.owner_agent_id, job.owner_convo_id, agent_id, convo_id):
                     marker = (f"NOT THIS SEAT — fires only in "
-                              f"{job.owner_agent_id[:8]}/{job.owner_convo_id[:8]}")
+                              f"seat {job.owner_agent_id[:8]}")
                 elif (job.kind == "loop" and job.owner_convo_id
                         and job.owner_convo_id != convo_id):
                     marker = (f"NOT THIS SEAT — loop owned by conversation "

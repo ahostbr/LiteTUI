@@ -313,13 +313,22 @@ def level_of(value) -> str:
 
 
 def self_target_matches(owner_agent_id, owner_convo_id, agent_id, convo_id) -> bool:
-    """Unscoped legacy jobs run anywhere; a self job needs both exact identities.
+    """Unscoped legacy jobs run anywhere; a bound job runs in ANY conversation
+    of its seat — SEAT ONLY (B2-3, Ryan 2026-12-08: "Seat only"). The job
+    follows the seat into any later conversation and dies only if the seat
+    itself is gone.
 
-    Shared-file readers must check before taking the scheduler lease, again on
-    its current disk row, and at delivery (including a manual fire).
+    The conversation parameters are kept for the call sites' shape and are
+    deliberately NOT consulted: a stored owner_convo_id is provenance (where
+    the job was created), not a gate. Existing rows are honoured by ignoring
+    it — no migration-on-read rewrites user rows. LOOPS are unaffected: they
+    carry no owner_agent_id (the unscoped term) and their conversation
+    ownership lives in the loop guard and `prepare_fire`, not here.
+
+    Shared-file readers must check before taking the scheduler lease, again
+    on its current disk row, and at delivery (including a manual fire).
     """
-    return not owner_agent_id or bool(owner_convo_id and owner_agent_id == agent_id
-                                      and owner_convo_id == convo_id)
+    return not owner_agent_id or owner_agent_id == agent_id
 
 
 def slot_of(when: datetime) -> str:

@@ -71,8 +71,10 @@ async def test_approve_records_self_and_level(wire, profile):
         await asyncio.gather(answering, return_exceptions=True)
     [job] = scheduler.load(paths.data_root())
     assert result["id"] == job.id
+    # B2-3 (Ryan 2026-12-08: "Seat only"): the row stores the SEAT; the
+    # conversation is provenance, not a stored binding any more.
     assert (job.owner_agent_id, job.owner_convo_id, job.tool_profile) == (
-        app.seat.agent_id, app.convo_id, profile)
+        app.seat.agent_id, "", profile)
     assert state["sent"][0][0] == SPAWNER
     assert "schedule_self" in state["sent"][0][1]
     assert job.new_conversation is False
@@ -202,12 +204,13 @@ def firing_seat(job, agent="seat-X", convo="convo-X", busy=False):
 
 
 @pytest.mark.parametrize("manual", [False, True])
-@pytest.mark.parametrize("agent,convo", [("seat-Y", "convo-X"), ("seat-X", "convo-Y")])
-def test_other_process_never_fires_or_takes_lease(monkeypatch, manual, agent, convo):
+def test_another_seat_never_fires_or_takes_lease(monkeypatch, manual):
+    """B2-3: the SEAT is the gate. A job bound to seat-X drops in seat-Y —
+    manual fire included — and never takes the scheduler lease."""
     job = scheduler.Job(prompt="mine", schedule="* * * * *",
                         owner_agent_id="seat-X", owner_convo_id="convo-X")
     scheduler.save([job], paths.data_root())
-    app = firing_seat(job, agent, convo)
+    app = firing_seat(job, "seat-Y", "convo-X")
     def no_lease(*args, **kwargs):
         raise AssertionError("non-target took scheduler lease")
     monkeypatch.setattr(shared_state, "Lease", no_lease)
@@ -215,6 +218,23 @@ def test_other_process_never_fires_or_takes_lease(monkeypatch, manual, agent, co
     app_mod.LiteTUI._fire_job_owned(app, job, manual=manual)
     assert job.enabled and job.run_count == 0 and job.last_fired_slot is None
     assert scheduler.load(paths.data_root())[0].run_count == 0
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_a_new_conversation_of_the_same_seat_fires_it(monkeypatch, manual):
+    """INVERTED from the old ("seat-X", "convo-Y") drop case by B2-3 (Ryan
+    2026-12-08: "Seat only"): the job follows the seat into any later
+    conversation. The stored conversation id is provenance, not a gate."""
+    job = scheduler.Job(prompt="mine", schedule="* * * * *",
+                        owner_agent_id="seat-X", owner_convo_id="convo-X")
+    scheduler.save([job], paths.data_root())
+    app = firing_seat(job, "seat-X", "convo-Y")  # same seat, NEW conversation
+    delivered = []
+    monkeypatch.setattr(app_mod.hook_host, "start_prompt",
+                        lambda a, item: delivered.append(item))
+    app_mod.LiteTUI._fire_job(app, job, manual=manual)
+    assert job.run_count == 1, "the same seat in a new conversation was dropped"
+    assert len(delivered) == 1 and delivered[0]["content"] == "mine"
 
 
 def test_disk_target_is_rechecked(monkeypatch):
@@ -277,7 +297,12 @@ def test_busy_due_is_coalesced_and_fires_once_after_idle(monkeypatch, busy_minut
 
 
 @pytest.mark.asyncio
-async def test_conversation_switch_during_hooks_drops_prompt_but_keeps_job(wire, monkeypatch):
+async def test_conversation_switch_during_hooks_keeps_a_same_seat_prompt(wire, monkeypatch):
+    """B2-3 (Ryan 2026-12-08: "Seat only") INVERTS T0495's conversation-switch
+    guard: the item's owner metadata no longer gates on the conversation, so
+    switching conversations mid-hook does NOT drop a same-seat self job —
+    the job follows the seat into the newly active conversation. The drop
+    line stays for the SEAT mismatch (covered by test_b2_3_seat_only)."""
     from datetime import datetime, timedelta
 
     from litetui import hook_host
@@ -292,7 +317,8 @@ async def test_conversation_switch_during_hooks_drops_prompt_but_keeps_job(wire,
     app_mod.LiteTUI._fire_job(app, job, manual=True)
     [item] = prompts
     assert item["owner_agent_id"] == app.seat.agent_id
-    assert item["owner_convo_id"] == original
+    assert item["owner_convo_id"] == "", (
+        "a new schedule_self row must not carry a conversation binding")
     assert result["id"] == job.id
 
     async def switch(*args, **kwargs):
@@ -307,14 +333,17 @@ async def test_conversation_switch_during_hooks_drops_prompt_but_keeps_job(wire,
     monkeypatch.setattr(hook_host, "refuse_below_floor", lambda *a: False)
     appended = []
     app._append = appended.append
-    assert await hook_host.admit_prompt(app, item) is False
-    assert appended == []
-    assert len(state["said"]) == 1 and "self schedule" in state["said"][0].lower()
+    assert await hook_host.admit_prompt(app, item) is True, (
+        "a same-seat self job was dropped by a conversation switch; "
+        f"said={state['said']!r}")
+    assert not any("self schedule" in s.lower() for s in state["said"]), (
+        f"the drop line fired for a same-seat item: {state['said']!r}")
     [saved] = scheduler.load(paths.data_root())
-    assert saved.enabled and saved.owner_convo_id == original and saved.owner_agent_id == app.seat.agent_id
+    assert saved.enabled and saved.owner_convo_id == ""
+    assert saved.owner_agent_id == app.seat.agent_id
     app.convo_id = original
-    # The rejected occurrence stays stamped (at-most-once); the next scheduled
-    # occurrence is still eligible when the correct conversation is active.
+    # The occurrence was accepted in the switched conversation; the next
+    # scheduled occurrence is still eligible (at-most-once per slot).
     assert scheduler.due([saved], datetime.now() + timedelta(minutes=1)) == [saved]  # noqa: DTZ005 - local cron
 
 
