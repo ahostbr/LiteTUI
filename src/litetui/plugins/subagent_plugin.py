@@ -155,7 +155,11 @@ def _make_runner(app):
             payload["reasoning_effort"] = "none"
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         try:
-            from litetui.subagent_dispatch import complete_child
+            from litetui.subagent_dispatch import (
+                FAKE_TOOL_NOTE,
+                complete_child,
+                fake_tool_blocks_present,
+            )
             data = complete_child(app, payload, explicit_model=explicit_model,
                                   explicit_backend=explicit_backend)
             model = data.get("model", explicit_model or getattr(app, "model_id", "?"))
@@ -171,6 +175,11 @@ def _make_runner(app):
             and not think
         ):
             text = "[Codex uses its minimum supported reasoning effort]\n" + text if text else text
+        # The prompt-only child cannot execute anything: a reply carrying
+        # tool-call/result blocks is flagged so neither the result nor the
+        # task log ever reads as a real run (incident 2026-12-07).
+        if text and fake_tool_blocks_present(text):
+            text = FAKE_TOOL_NOTE + "\n\n" + text
         reasoning = (msg.get("reasoning_content") or "").strip()
         usage = data.get("usage") or {}
         tokens = usage.get("completion_tokens")

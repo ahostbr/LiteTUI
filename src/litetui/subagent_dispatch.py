@@ -19,6 +19,47 @@ from litetui.subagent_routing import LOCAL_BACKENDS, resolve_route
 CHILD_TIMEOUT = 600
 CLEANUP_TIMEOUT = 30
 
+# Prompt-only contract, hard-won (incident 2026-12-07): a local child model
+# fabricated an entire macOS tool transcript from training-data patterns and
+# the parent seat reported it as a real foreign-host run. Two guards: the
+# instruction below goes into EVERY child request (_with_no_tools_note), and
+# the detector (fake_tool_blocks_present) lets the plugin flag any tool block
+# that survives the instruction as model-written text - in the tool result,
+# and therefore in the task log.
+NO_TOOLS_NOTE = (
+    "You are a prompt-only subagent: this request has NO tools. Never write "
+    "tool calls, tool invocations, or tool result/output blocks (markers like "
+    "**Tool call: or toolResult) - nothing will execute them, and a reader "
+    "can mistake them for a real run. Answer with plain text only."
+)
+FAKE_TOOL_MARKERS = ("**tool call:", "toolresult")
+FAKE_TOOL_NOTE = (
+    "[note: model-written, not executed - this subagent has NO tools; any "
+    "**Tool call: / toolResult blocks below are model-written text, not real "
+    "tool runs]"
+)
+
+
+def fake_tool_blocks_present(text) -> bool:
+    """True when a child reply carries tool-call/result blocks a reader could
+    mistake for a real run. Case-insensitive: models vary in casing."""
+    low = (text or "").lower()
+    return any(marker in low for marker in FAKE_TOOL_MARKERS)
+
+
+def _with_no_tools_note(messages):
+    """The no-tools line reaches the model: appended to an existing system
+    message, or inserted as one at the head. Never mutates the caller's list."""
+    rows = list(messages or [])
+    for index, msg in enumerate(rows):
+        if isinstance(msg, dict) and msg.get("role") == "system":
+            content = str(msg.get("content") or "")
+            merged = f"{content}\n\n{NO_TOOLS_NOTE}" if content.strip() else NO_TOOLS_NOTE
+            out = list(rows)
+            out[index] = dict(msg, content=merged)
+            return out
+    return [{"role": "system", "content": NO_TOOLS_NOTE}, *rows]
+
 
 def _safe_error(error):
     if isinstance(error, BackendError):
@@ -181,6 +222,11 @@ def complete_child(app, payload, *, explicit_model=None, explicit_backend=None):
     except Exception as exc:
         raise ChildError(f"{route['backend']} subagent configuration: {_safe_error(exc)}") from exc
     request = dict(payload, model=route['model'])
+    # Prompt-only guard: every child request carries the no-tools line on
+    # every transport - _openai passes messages through to
+    # chat.completions.create, _claude joins system contents into its
+    # system_prompt, and the codex sidecall forwards them verbatim.
+    request['messages'] = _with_no_tools_note(payload.get('messages'))
 
     async def run():
         failure = None
