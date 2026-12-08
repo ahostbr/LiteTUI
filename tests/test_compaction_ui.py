@@ -11,6 +11,7 @@ _compact streams now, and that is the feature.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 from pathlib import Path
 
@@ -401,4 +402,49 @@ def test_a_local_lm_studio_compaction_is_refused_and_changes_nothing(make_app):
             assert calls == [], "no request may leave for a local LM Studio"
             assert a.conversation == before
             assert any("BLOCKED" in s and "LM Studio" in s for s in said), said
+    _run(body())
+
+
+# ── the signed delta: one formatter, every channel (T1460 follow-up) ────────
+
+def test_the_compaction_delta_is_signed_in_one_place():
+    """THE one formatter for every compaction channel. A toy conversation can
+    GROW under compaction (summary + kept pairs outweigh a tiny history); a
+    hardcoded minus then prints a double minus and lies about the direction
+    -- the T1460 merge commit called the artifact out ("- -5%")."""
+    shrink = app_mod._compaction_delta(5)
+    grow = app_mod._compaction_delta(-5)
+    assert shrink == "\u22125%"
+    assert grow == "+5%"
+    for pct in (0, 5, -5, 189, -189):
+        tok = app_mod._compaction_delta(pct)
+        assert "- -" not in tok and "--" not in tok and "\u2212-" not in tok
+        assert tok[0] in "\u2212+"
+
+
+def test_a_growing_compaction_reports_growth_and_never_a_double_minus(make_app):
+    """The visible system line, end to end: the fake summary is deliberately
+    LONGER than the seeded history, so the conversation grows and pct goes
+    negative -- the exact case the hardcoded minus printed wrong."""
+    async def body():
+        long_summary = "summary " * 80  # longer than the whole seeded history
+        create, _ = _scripted_create([[_Chunk(content=long_summary)]])
+        a = _app(make_app)
+        said = []
+        a._system = lambda msg, *x, **k: said.append(str(msg))
+        async with a.run_test(size=(120, 40)) as pilot:
+            _seed(a)
+            a.client.chat.completions.create = create
+            a._compact()
+            await _settle(a, pilot)
+        lines = [s for s in said if "Compacted:" in s]
+        assert lines, f"the compaction never reported; said={said}"
+        line = lines[0]
+        assert "- -" not in line and "--" not in line and "\u2212-" not in line, line
+        m = re.search(r"([\d,]+) \u2192 ([\d,]+) chars, (\S+?)\)", line)
+        assert m, line
+        before, after = int(m.group(1).replace(",", "")), int(m.group(2).replace(",", ""))
+        tok = m.group(3)
+        assert after > before, "premise: the fake summary must grow the history"
+        assert tok.startswith("+"), f"growth must read as +, got {tok!r}"
     _run(body())
