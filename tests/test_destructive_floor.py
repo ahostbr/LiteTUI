@@ -95,20 +95,62 @@ def test_this_module_cannot_execute_anything():
     parsed and every imported name collected, and the module is required to
     hold no way to start a process or touch the filesystem. If someone later
     adds one, the seat that reads this file no longer has to take my word.
+
+    RYAN, 2026-12-08 (old-reds ruling #3): "Allow normcase only". `os` stays
+    banned EXCEPT for the documented pure-string allowlist below. fc986bc3
+    (2026-10-11, owner mode) imported os solely for `os.path.normcase` — a
+    string comparison with no syscall, no filesystem, no process — which is
+    the guarantee's stated subject, not a hole in it. The allowlist is the
+    amendment process: any NEW os.* usage must be argued here, in the open,
+    before it passes.
     """
     source = Path(tp.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
     imported: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported.update(a.name.split(".")[0] for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
             imported.update(a.name for a in node.names)
 
-    forbidden = {"subprocess", "os", "shutil", "sys", "pty", "popen",
+    forbidden = {"subprocess", "shutil", "sys", "pty", "popen",
                  "system", "run", "call", "check_output", "remove", "rmtree",
                  "unlink", "exec", "eval", "compile"}
     assert not (imported & forbidden), sorted(imported & forbidden)
+
+    #: The ONLY os spellings the ban yields to (ruling #3). Pure string
+    #: normalization — nothing here can start a process or touch a file.
+    OS_ALLOWLIST = {"os.path.normcase"}
+    if "os" in imported:
+        # `from os import ...` / aliased forms are NOT trackable by the chain
+        # scan below; they need their own ruling, not this allowlist.
+        assert not any(isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "os"
+                       for n in ast.walk(tree)), \
+            "the os allowlist tracks `import os` spellings only"
+        # Every attribute chain rooted at a bare `os` Name, as dotted strings;
+        # a chain that is a strict PREFIX of another (`os.path` inside
+        # `os.path.normcase`) is part of the same spelling, not a second use.
+        chains: set[str] = set()
+        chain_bases: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                chain, cur = [], node
+                while isinstance(cur, ast.Attribute):
+                    chain.append(cur.attr)
+                    cur = cur.value
+                if isinstance(cur, ast.Name) and cur.id == "os":
+                    chain_bases.add(id(cur))
+                    chains.add(".".join(["os", *reversed(chain)]))
+        usages = {c for c in chains
+                  if not any(c != o and o.startswith(c + ".") for o in chains)}
+        assert usages <= OS_ALLOWLIST, (
+            f"os is allowed only for {sorted(OS_ALLOWLIST)}; found {sorted(usages)}")
+        # A bare `os` reference (passed, stored, re-exported) is not a chain
+        # use and is not on the allowlist.
+        assert not any(isinstance(n, ast.Name) and n.id == "os"
+                       and isinstance(n.ctx, ast.Load) and id(n) not in chain_bases
+                       for n in ast.walk(tree)), "a bare `os` reference is not an allowlisted use"
 
     called = {
         node.func.id
