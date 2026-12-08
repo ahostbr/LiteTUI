@@ -510,6 +510,14 @@ async def test_no_model_selected_still_sends_the_local_model_sentinel():
                 "no model is selected — /model to pick one before sending.")
 
     a = _app(_RefusesEmpty())
+    # The owned-seat identity policy (b7589857, 2026-10-24) refuses an empty
+    # selection at the TOP of _stream — "Nothing is serving … /model" — before
+    # any request can go out, so an owned seat can never reach the sentinel
+    # convention. The convention (`model_id or "local-model"`) still exists for
+    # contexts without an agent session, and pinning IT is this test's job; the
+    # owned-seat refusal is pinned by the owned-execution family. Drop the
+    # session here so the test measures the convention, not the refusal.
+    a._agent_session = None
     a.model_id = ""                      # nothing picked, the real-world case
     _seed(a)
     sent: list = []
