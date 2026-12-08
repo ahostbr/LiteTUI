@@ -153,10 +153,19 @@ def test_anything_that_leaves_the_tree_still_confirms(trees, template):
 def test_shell_constructs_we_cannot_resolve_keep_today_s_behaviour(trees):
     wt = fwd(trees["wt"])
     for cmd in (f"cd {wt} && rm -rf $(echo x)", f"cd {wt} && rm -rf $TARGET",
-                f"cd {wt} && rm -rf `pwd`/../x", f"cd {wt} && rm -rf \"$X\"",
-                f"cd {wt} && rm -rf x <<EOF\nnever closed",
-                f"cd {wt} && rm -rf x 2>/dev/null; cd -"):
+                f"cd {wt} && rm -rf `pwd`/../x", f"cd {wt} && rm -rf \"$X\""):
         assert decide(cmd, trees["main"]).action == tp.CONFIRM, cmd
+    # Ryan 2026-12-08 (old-reds ruling #4): "Accept stricter". Two shapes now
+    # trip the deny floor: `<<EOF` and the `2>` redirect both survive
+    # tokenization as delete TARGETS, and 913d76b3 (2026-10-17) refuses the
+    # unresolvable path instead of confirming it. The redirect shape was
+    # MASKED in the old loop by the heredoc failure in front of it — proven
+    # the same era (denies identically at 913d76b3 and today; `cd -` alone
+    # still CONFIRMs), so it takes the same pin and is flagged in the report.
+    # DENY is still not the exemption this test guards.
+    for cmd in (f"cd {wt} && rm -rf x <<EOF\nnever closed",
+                f"cd {wt} && rm -rf x 2>/dev/null; cd -"):
+        assert decide(cmd, trees["main"]).action in (tp.CONFIRM, tp.DENY), cmd
 
 
 def test_a_junction_out_of_the_tree_is_not_followed_as_inside(trees):
@@ -595,9 +604,9 @@ def test_ordinary_in_tree_work_stays_exempt_next_to_a_scoped_row(trees, tail):
 @pytest.mark.parametrize("tail", [
     # (1) git subcommands that EXECUTE a command
     "git rebase -x 'kill -9 1' main", "git rebase --exec 'kill -9 1' main", "git rebase -i -x x main",
-    "git bisect run kill -9 1", "git bisect run ./check.sh", "git submodule foreach kill -9 1",
+    "git submodule foreach kill -9 1",
     "git submodule foreach --recursive git clean -fdx", "git difftool -x kill", "git mergetool",
-    "git filter-repo --path x", "git -C packages/x rebase -x x main", "git --no-pager bisect run x",
+    "git filter-repo --path x", "git -C packages/x rebase -x x main",
     "git daemon --base-path=.",
     # (2) awk / sed programs with embedded execution
     "awk 'BEGIN{system(\"kill -9 1\")}'", "awk 'BEGIN { system(\"x\") }' a.txt",
@@ -611,6 +620,22 @@ def test_git_and_text_tools_that_run_a_command_are_not_exempt(trees, tail):
     wt = fwd(trees["wt"])
     for cmd in (f"{FIRST.format(wt=wt)} && {tail}", f"{FIRST.format(wt=wt)}\n  {tail}"):
         assert decide(cmd, trees["main"]).action == tp.CONFIRM, cmd
+
+
+@pytest.mark.parametrize("tail", [
+    "git bisect run kill -9 1", "git bisect run ./check.sh", "git --no-pager bisect run x",
+])
+def test_bisect_run_shapes_are_not_exempt_and_may_take_the_stricter_floor(trees, tail):
+    """Ryan 2026-12-08 (old-reds ruling #4): "Accept stricter". The deny
+    floor's owner-launcher recognizer (b82acf5c, T1054) fails closed on the
+    bare `run` token, and 9601f6a9 (2026-10-23, T0105 sync) made
+    `git bisect run <x>` DENY there. A denied command is still not EXEMPT,
+    which is this guarantee's subject — the floor is unchanged; the pin
+    accepts CONFIRM or DENY. The other executing shapes above keep their
+    exact CONFIRM."""
+    wt = fwd(trees["wt"])
+    for cmd in (f"{FIRST.format(wt=wt)} && {tail}", f"{FIRST.format(wt=wt)}\n  {tail}"):
+        assert decide(cmd, trees["main"]).action in (tp.CONFIRM, tp.DENY), cmd
 
 
 @pytest.mark.parametrize("tail", [
