@@ -261,6 +261,35 @@ class CronService:
                 when = f"BROKEN — {e}"
             state = "on " if job.enabled else "off"
             head = f"  {job.id}  {state}  {job.schedule:<16} next {when}  · {sched_mod.level_of(job.tool_profile)}"
+            # T1463: BROKEN is not the only way to sit dead for weeks. Two gates
+            # in `_fire_job` drop a candidate at a bare `return` — no withheld
+            # line, no runtime_log record — so this list is the only place that
+            # can say it. A job listed beside working ones with a plausible
+            # `next` reads as armed while being dead: that is how the Sentinel
+            # watch crons went unnoticed on 2026-12-07.
+            #   1. Seat binding (T0495): a self job fires only where BOTH
+            #      recorded identities match (`self_target_matches`).
+            #   2. The loop guard: a loop whose `owner_convo_id` names another
+            #      conversation is neither fired nor paused, because
+            #      `prepare_fire` — which would pause it and SAY so — runs in
+            #      `_fire_job_owned`, after the guard. An empty `owner_agent_id`
+            #      short-circuits gate 1 true, so unscoped does NOT mean
+            #      runnable: job 255e1ab1 sat 51 days overdue that way.
+            # Prefixes match prepare_fire's loop message.
+            if job.enabled:
+                agent_id = getattr(getattr(self._app, "seat", None), "agent_id", None)
+                convo_id = getattr(self._app, "convo_id", None)
+                marker = ""
+                if not sched_mod.self_target_matches(
+                        job.owner_agent_id, job.owner_convo_id, agent_id, convo_id):
+                    marker = (f"NOT THIS SEAT — fires only in "
+                              f"{job.owner_agent_id[:8]}/{job.owner_convo_id[:8]}")
+                elif (job.kind == "loop" and job.owner_convo_id
+                        and job.owner_convo_id != convo_id):
+                    marker = (f"NOT THIS SEAT — loop owned by conversation "
+                              f"{job.owner_convo_id[:8]}, which is not running here")
+                if marker:
+                    head += f"  · {marker}"
             lines.append(head)
             lines.append(f"        x{job.run_count}  {job.prompt}")
         self._app._system("\n".join(lines))

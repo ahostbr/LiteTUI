@@ -193,6 +193,83 @@ def test_list_reports_a_broken_schedule_instead_of_hiding_it():
     assert "BROKEN" in said[-1]
 
 
+def test_list_says_when_a_seat_bound_job_cannot_fire_here():
+    """T1463: the BROKEN branch above is not the only way to sit dead for weeks.
+
+    A T0495 self job fires only where BOTH recorded identities match, and
+    `_fire_job` drops every other candidate at a bare `return` — no withheld
+    line, no runtime_log record. So this list is the only place that can say
+    it. Listed beside working jobs with a plausible `next <time>`, a job bound
+    to a seat/conversation nobody is running in reads as armed while being
+    dead: that is exactly how the Sentinel watch crons went unnoticed on
+    2026-12-07 (enabled, valid `13,43 * * * *`, last fired 09:57, run_count 1).
+    """
+    said = []
+    a = make_app()
+    a._system = lambda t: said.append(t)
+    a.jobs[:] = [
+        sched_mod.Job(prompt="unscoped legacy", schedule="@daily", id="aaaaaaaa"),
+        sched_mod.Job(prompt="bound elsewhere", schedule="@daily", id="bbbbbbbb",
+                      owner_agent_id="11111111-2222-3333-4444-555555555555",
+                      owner_convo_id="66666666-7777-8888-9999-000000000000"),
+    ]
+
+    a._handle_command("/cron list")
+    out = said[-1]
+
+    bound = next(line for line in out.splitlines() if "bbbbbbbb" in line)
+    unscoped = next(line for line in out.splitlines() if "aaaaaaaa" in line)
+    assert "NOT THIS SEAT" in bound, f"the seat-bound job was listed as healthy: {out!r}"
+    # Both prefixes, because the actionable half tonight was WHICH conversation:
+    # an owner that cannot be named cannot be resumed.
+    assert "11111111" in bound and "66666666" in bound, (
+        f"the marker must name the seat and conversation that own the job: {bound!r}")
+    assert "NOT THIS SEAT" not in unscoped, "a job that runs anywhere was marked too"
+
+
+def test_list_says_when_an_unscoped_loop_cannot_fire_here():
+    """T1463's second gate: unscoped does NOT mean runnable.
+
+    An empty `owner_agent_id` short-circuits `self_target_matches` true, so an
+    "unscoped" loop passes the seat-binding gate — and is then dropped by the
+    loop guard in `_fire_job` (`owner_convo_id not in ("", None, self.convo_id)`),
+    also at a bare `return`. `prepare_fire` would pause it and say so, but it
+    runs inside `_fire_job_owned`, AFTER the guard, so the loop is never fired,
+    never paused and never announced: it sits enabled and due forever.
+
+    Live instance measured 2026-12-07: job `255e1ab1`, `@every 15m`,
+    `owner_agent_id=""`, `owner_convo_id=83816ba3-…`, `next_run_at`
+    `2026-10-17T21:58:17` — 51 days overdue, `run_count` 2, still `enabled`,
+    and listed with a plausible `next` beside working jobs.
+    """
+    said = []
+    a = make_app()
+    a._system = lambda t: said.append(t)
+    a.jobs[:] = [
+        # An unscoped loop owned by a conversation nobody is running.
+        sched_mod.Job(prompt="stale loop", schedule="@every 15m", id="cccccccc",
+                      kind="loop", interval_minutes=15,
+                      next_run_at="2026-10-17T21:58:17",
+                      owner_convo_id="83816ba3-d370-4c4f-b0f7-022cc4b4074d"),
+        # An unscoped loop with no owning conversation: runs anywhere.
+        sched_mod.Job(prompt="open loop", schedule="@every 15m", id="dddddddd",
+                      kind="loop", interval_minutes=15,
+                      next_run_at="2026-10-17T21:58:17"),
+    ]
+
+    a._handle_command("/cron list")
+    out = said[-1]
+
+    stale = next(line for line in out.splitlines() if "cccccccc" in line)
+    open_loop = next(line for line in out.splitlines() if "dddddddd" in line)
+    assert "NOT THIS SEAT" in stale, (
+        f"the unscoped loop was listed as healthy: {out!r}")
+    assert "83816ba3" in stale, (
+        f"the marker must name the conversation that owns the loop: {stale!r}")
+    assert "NOT THIS SEAT" not in open_loop, (
+        "a loop with no owning conversation runs anywhere and was marked too")
+
+
 # --------------------------------------------------------------------------
 # delivery — the part that can cancel a turn
 # --------------------------------------------------------------------------
