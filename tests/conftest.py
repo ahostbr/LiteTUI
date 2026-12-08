@@ -10,6 +10,7 @@ This makes it explicit rather than dependent on how you happened to invoke it.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import sys
 from pathlib import Path
@@ -46,6 +47,52 @@ if str(SRC) not in sys.path:
 # Disable live transport before test imports, including an inherited empty value.
 # Transport tests may override this only after installing their own substitutes.
 os.environ["LITETUI_NO_HARNESS"] = "1"
+
+# ?? C1: THE INHERITED NO_PROXY MUST NOT BE ABLE TO KILL THE SUITE. httpx 0.28
+# turns EVERY NO_PROXY entry into an `all://*<entry>` URL pattern, and a
+# BRACKETED IPv6 literal does not parse there (`Invalid port: ':1]'`) — every
+# httpx.Client(trust_env=True) in the process dies at construction, which is
+# the ~94% of tests that build the app. The seat's inherited value carried
+# both `::1` and `[::1]`: the bare form is the valid currency (httpx
+# re-brackets it itself), the bracketed twin is not. So: strip brackets from
+# entries whose content is a valid IPv6 literal, and touch NOTHING else — a
+# healthy environment is never rewritten, and a genuinely malformed entry is
+# left for httpx to complain about loudly. WHO emits the bracketed form lives
+# in the launcher/LiteSuite, not here; the review deliberately left that open.
+def _sanitize_no_proxy(value: str) -> str:
+    """Bracketed IPv6 NO_PROXY entries lose their brackets; everything else
+    passes through byte-identical (and the return IS the input when nothing
+    needed fixing)."""
+    out = []
+    changed = False
+    for entry in value.split(","):
+        stripped = entry.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            try:
+                ipaddress.IPv6Address(stripped[1:-1])
+            except ValueError:
+                out.append(entry)  # not a valid v6 literal: not ours to fix
+                continue
+            changed = True
+            out.append(stripped[1:-1])
+        else:
+            out.append(entry)
+    return ",".join(out) if changed else value
+
+
+def _apply_proxy_env_hygiene() -> None:
+    """Sanitize both spellings of NO_PROXY in place; only rewrites what it
+    actually fixed."""
+    for name in ("no_proxy", "NO_PROXY"):
+        current = os.environ.get(name)
+        if not current:
+            continue
+        sanitized = _sanitize_no_proxy(current)
+        if sanitized != current:
+            os.environ[name] = sanitized
+
+
+_apply_proxy_env_hygiene()
 
 
 def _checkout_root_listing(root):
