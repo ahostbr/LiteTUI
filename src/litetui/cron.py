@@ -290,6 +290,16 @@ class CronService:
                               f"{job.owner_convo_id[:8]}, which is not running here")
                 if marker:
                     head += f"  · {marker}"
+                # B1-3: next_run_at sanity, INDEPENDENT of ownership. The
+                # markers above say WHO cannot run this row; this says the row
+                # is dead everywhere — 51 days past next_run_at and still
+                # enabled is job 255e1ab1's shape. The B1-2 heal needs a
+                # ticking seat, so the list must show it even while none is.
+                age = sched_mod.loop_stale_age(job, now)
+                if age is not None:
+                    head += (f"  · STALE — next_run_at {job.next_run_at[:16]} "
+                             f"is {sched_mod.stale_span(age)} past; the owner "
+                             "has not fired it")
             lines.append(head)
             lines.append(f"        x{job.run_count}  {job.prompt}")
         self._app._system("\n".join(lines))
