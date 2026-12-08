@@ -3175,10 +3175,12 @@ class LiteTUI(App):
     def _maybe_note_stale_bound(self, job) -> None:
         """B2-2: the bound drop SPEAKS once the owner is provably stale.
 
-        Gate 1 (``self_target_matches``) drops a job bound to another
-        seat/conversation at a bare `return` before the lease — the scoped
-        shape of B1's silent gates (B1-2's heal at the loop guard only ever
-        sees the UNSCOPED shape, because a bound job never reaches it). The
+        Gate 1 (``self_target_matches``) drops a job bound to another SEAT
+        at a bare `return` before the lease — the scoped shape of B1's
+        silent gates (B1-2's heal at the loop guard only ever sees the
+        UNSCOPED shape, because a bound job never reaches it). Under B2-3
+        the seat IS the scope: the note names the seat, and a legacy row's
+        stored conversation id is provenance that never appears here. The
         note is deliberately NOT a pause: a bound job's owner identity is
         not a loop's ``next_run_at``, and pausing on a sibling's guess is
         exactly what the guard's invariant forbids. One line per stale
@@ -3189,8 +3191,11 @@ class LiteTUI(App):
         next stale episode speaks again.
         """
         now = datetime.now()  # noqa: DTZ005 - the scheduler reads local wall time throughout
-        if not getattr(job, "owner_agent_id", "") or not getattr(job, "owner_convo_id", ""):
-            return  # a degenerate binding: the /cron list markers own that shape
+        if not getattr(job, "owner_agent_id", ""):
+            # Gate 1 can only fail on a truthy owner_agent_id (an empty one
+            # short-circuits the match true), so this is belt-and-braces:
+            # an unscoped row's shape belongs to the loop guard, not here.
+            return
         age = sched_mod.bound_job_stale_age(job, now)
         seen = getattr(self, "_stale_bound_seen", None)
         if seen is None:
@@ -3209,9 +3214,9 @@ class LiteTUI(App):
             return
         first[1] = True
         LiteTUI._say_withheld(self, job,
-                              f"bound to seat {job.owner_agent_id[:8]} / conversation "
-                              f"{job.owner_convo_id[:8]}, which has not fired it for "
-                              f"{sched_mod.stale_span(age)}; it will not run here")
+                              f"bound to seat {job.owner_agent_id[:8]}, which "
+                              f"has not fired it for {sched_mod.stale_span(age)}; "
+                              "it will not run here")
 
     def _fire_job_owned(self, job, *, manual: bool = False) -> bool | None:
         """Deliver a job as a real user turn, holding if one is running.

@@ -62,14 +62,17 @@ def _run(coro):
 @pytest.mark.asyncio
 async def test_schedule_self_receipt_states_the_binding_consequence(wire):
     """The ids alone do not say what binding MEANS. The receipt must state the
-    consequence (fires only while this conversation runs) and the durable
-    alternative (/cron add is unscoped)."""
+    consequence and the unscoped alternative. B2-3 (Ryan 2026-12-08: "Seat
+    only") moved the scope from conversation to SEAT: the wording must name
+    the seat and must NOT name the conversation as the bound scope."""
     app = _ryans(ready())
     result = await app.cron.schedule_self(request())
     note = result["binding"]
-    assert app.convo_id[:8] in note, f"the receipt does not name the conversation: {note!r}"
     assert app.seat.agent_id[:8] in note, f"the receipt does not name the seat: {note!r}"
     assert "BOUND" in note, f"the receipt does not say the job is bound: {note!r}"
+    assert "seat" in note.lower(), f"the wording does not state the seat scope: {note!r}"
+    assert app.convo_id[:8] not in note, (
+        f"the conversation is not the bound scope any more: {note!r}")
     assert "/cron add" in note, f"the receipt does not name the unscoped alternative: {note!r}"
 
 
@@ -120,7 +123,9 @@ def _fire(app, job, *, manual=False):
 
 def test_stale_bound_job_gets_one_line_per_episode_on_a_sibling():
     """The scoped 255e1ab1 shape at gate 1: owner dead for days, the sibling
-    that drops it says so ONCE — and does not fire, and does not pause."""
+    that drops it says so ONCE — and does not fire, and does not pause.
+    B2-3: the note names the SEAT, because the seat is the scope; a legacy
+    row's stored conversation id is provenance and must not appear."""
     said = []
     app = _sibling_seat(said)
     job = _bound(last_fired=(_now() - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M"))
@@ -131,8 +136,9 @@ def test_stale_bound_job_gets_one_line_per_episode_on_a_sibling():
 
     assert len(said) == 1, f"expected exactly one line per stale episode: {said!r}"
     line = said[0]
-    for fragment in ("not run here", "seat-X", "convo-X", "3d"):
+    for fragment in ("not run here", "seat-X", "3d"):
         assert fragment in line, f"the note does not say {fragment!r}: {line!r}"
+    assert "convo-X" not in line, f"the note names the conversation scope that is gone: {line!r}"
     assert job.run_count == 0, "the guard was supposed to DROP the job, not fire it"
     assert job.enabled is True, "a NOTE is not a pause; the row must stay enabled"
 
@@ -234,10 +240,14 @@ def test_manual_fire_stays_silent_even_when_stale():
     assert said == [], f"a manual drop spoke: {said!r}"
 
 
-def test_a_degenerate_binding_stays_silent():
-    """owner_agent_id without owner_convo_id fails gate 1 but is not a
-    seat/conversation pair anyone can name — the /cron list markers own that
-    shape, not the fire path."""
+def test_an_agent_only_binding_is_the_standard_shape_and_is_noted():
+    """INVERTED by B2-3 (Ryan 2026-12-08: "Seat only"). This used to be
+    `test_a_degenerate_binding_stays_silent`: an agent id without a
+    conversation id was a degenerate row the fire path refused to name. The
+    ruling made agent-only the STANDARD shape — schedule_self no longer
+    stores a conversation at all — so a provably stale agent-only row gets
+    the episode note, naming the seat. The full seat-only matrix lives in
+    test_b2_3_seat_only.py."""
     said = []
     app = _sibling_seat(said)
     job = _bound(owner_convo="",
@@ -245,4 +255,5 @@ def test_a_degenerate_binding_stays_silent():
     app._stale_bound_seen = {job.id: [_now() - timedelta(minutes=10), False]}
 
     _fire(app, job)
-    assert said == [], f"a degenerate binding produced a note: {said!r}"
+    assert len(said) == 1, f"the stale agent-only row was silent: {said!r}"
+    assert "seat-X" in said[0], f"the note does not name the seat: {said[0]!r}"
