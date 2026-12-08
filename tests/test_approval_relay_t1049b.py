@@ -38,10 +38,30 @@ def _registered_parent(a, parent):
     a.seat.registered = True
     (harness.AGENTS_DIR / f"{a.seat.agent_id}.json").write_text(
         json.dumps({"agent_id": a.seat.agent_id, "spawned_by": parent}), encoding="utf-8")
+    if parent:
+        # T0340 (0166909e, 2026-10-03): agent answer authority requires a
+        # REGISTERED approver — create() computes human_only from
+        # _registered(approver), and can_answer refuses every answer of a
+        # human_only authority, so an unregistered spawner's APPROVE mail
+        # falls through as ordinary mail and the wait never resolves. In
+        # production the spawner is in the registry; the fixture must put it
+        # there too.
+        (harness.AGENTS_DIR / f"{parent}.json").write_text(
+            json.dumps({"agent_id": parent}), encoding="utf-8")
 
 
 def _seat(spawner=SPAWNER, *, agent_launched=False, rpc=False, host=False):
     a = owned_app()
+    # The relay's audit is fail-closed (c047ffa3, "verify repository audit
+    # readiness"): create() records the request into the conversation store
+    # BEFORE anyone is asked, and persistence_ready needs BOTH a materialised
+    # store (an owned seat's is staged until something writes it) AND a
+    # user-role message to bind the audit to (create() indexes the LAST one;
+    # with no conversation the index is None and the audit raises). t0495's
+    # ready() is the same two-line pattern; without it every arm here dies
+    # 'audit-error' before a single message is sent.
+    a._materialise_convo()
+    a._append({"role": "user", "content": "relay fixture: give the audit a message to bind to"})
     a.settings.tool_policy_profile = INTERACTIVE
     a._active_tool_profile = INTERACTIVE
     a._spawned_seat = bool(spawner)
@@ -109,7 +129,12 @@ async def _answer(a, state, verb, sender=SPAWNER):
     ident = re.search(r"appr-[0-9a-f]{12}", state["sent"][0][1]).group(0)
     delivered = []
     a._deliver_inbox = delivered.append
-    a._receive_mail({"from": sender, "body": f"{verb} {ident}"})
+    # Real inbox mail carries the seat it is addressed to, and can_answer has
+    # required `to == authority.requester` since 0166909e (2026-10-03): a bare
+    # {"from","body"} answer is ineligible and falls through as ordinary mail,
+    # so the waiting future never resolves. The T0210 arm below already sends
+    # the field; this helper predates the check.
+    a._receive_mail({"to": a.seat.agent_id, "from": sender, "body": f"{verb} {ident}"})
     return ident, delivered
 
 
@@ -390,10 +415,23 @@ async def test_T0210_explicit_resumed_startup_changes_authority_not_old_process(
     monkeypatch.setenv("LITEHARNESS_SPAWNED_BY", old_leader)
     old = owned_app()
     _registered_parent(old, old_leader)
+    # Same fail-closed audit contract as the _seat() fixture above: create()
+    # needs a materialised store AND a user-role message to bind to, or it
+    # raises ApprovalAuditError — approve_over_rpc then returns None having
+    # popped its waiter, and `next(iter(old._approval_waiters))` below
+    # raises StopIteration before any mail is exercised.
+    old._materialise_convo()
+    old._append({"role": "user", "content": "T0210 fixture: the audit needs a message to bind to"})
     old._rpc_emit = lambda *_: None
     old._deliver_inbox = lambda *_: None
     decision = tool_policy.PolicyDecision(tool_policy.CONFIRM, INTERACTIVE, frozenset(), "fixture")
-    waiting = asyncio.create_task(tool_approval.approve_over_rpc(old, "fixture", {}, decision, timeout=0.2))
+    # The budget must outlast the SECOND owned_app() build below: it runs
+    # synchronously on this loop (the waiter cannot poll meanwhile), and
+    # can_answer refuses an answer once monotonic passes the deadline — at
+    # 0.2 s the DENY mail below always arrived expired and the wait returned
+    # None. The subject here is authority routing across a resumed startup,
+    # not the 0.2 s race.
+    waiting = asyncio.create_task(tool_approval.approve_over_rpc(old, "fixture", {}, decision, timeout=5.0))
     await asyncio.sleep(0)
     ident = next(iter(old._approval_waiters))
     # Model only the new process's supported launcher envelope, never launch a seat.
