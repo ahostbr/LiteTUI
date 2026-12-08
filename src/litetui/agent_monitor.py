@@ -127,6 +127,10 @@ class Monitor:
         self.state = RUNNING
         self.events = 0
         self.exit_code: int | None = None
+        #: The last few command-output lines (stderr included), so the end
+        #: notice can quote what the shell actually printed. A shell that dies
+        #: at once must read as a FAILURE, never as an empty result (D3).
+        self._tail: collections.deque = collections.deque(maxlen=5)
         self.proc: object | None = None
         self._deliver = deliver
         self._alive = alive
@@ -224,6 +228,7 @@ class Monitor:
                     log.write(line + "\n")
                     log.flush()
                 if line.strip():
+                    self._tail.append(line)
                     self._q.put(line)
         except (OSError, ValueError):
             pass
@@ -382,6 +387,20 @@ class Monitor:
             return (f"{who} stopped by the flood guard: more than {FLOOD_MAX_EVENTS} events in "
                     f"{FLOOD_WINDOW_S:g} s · {self.events} event(s) delivered] Filter the source "
                     f"(for a command, grep --line-buffered) and re-arm.")
+        if self.exit_code not in (0, None):
+            # D3: a command that exited non-zero is a FAILURE report, never an
+            # empty result. Quote what the shell printed (stderr included) so a
+            # wrong-shell command — PowerShell syntax into Git Bash, say —
+            # reads as the error it is instead of a probe that found nothing.
+            tail = ""
+            if self._tail:
+                quoted = " | ".join(
+                    t if len(t) <= 200 else t[:200] + " [... cut]"
+                    for t in list(self._tail)[-3:])
+                tail = f" · last output: {quoted}"
+            return (f"{who} ERROR: the command exited with code {self.exit_code} after "
+                    f"{self.seconds:.1f} s · {self.events} event(s) delivered{tail}] "
+                    f"This is a failure, not an empty result — read the quoted output.")
         code = f" with exit code {self.exit_code}" if self.exit_code is not None else ""
         return f"{who} ended: the command exited{code} · {self.events} event(s) delivered]"
 
