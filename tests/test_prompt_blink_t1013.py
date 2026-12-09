@@ -42,12 +42,13 @@ class CaptureDriver(HeadlessDriver):
 
 def make_app():
     class Capture(m.LiteTUI):
-        def __init__(self):
+        def __init__(self, **kwargs):
             self.writes = []
-            super().__init__()
+            super().__init__(**kwargs)
             self.driver_class = CaptureDriver
 
-    a = Capture()
+    from _owned_seat import owned_app  # mutable startup needs an owned seat (e52007fe)
+    a = owned_app(app_class=Capture)
     a.available_models = ["a-model"]
     a.model_id = "a-model"
     a._connect = lambda: None
@@ -94,13 +95,16 @@ async def test_each_blink_redraws_the_glyph_under_the_cursor(plain_terminal, val
         await pilot.pause(0.3)
         a.writes.clear()
         await pilot.pause(1.2)  # two or more blinks
-        blinks = [w for w in a.writes if "\x1b[29;" in w]
+        # The input row moves when the layout above it does (it was 29, then 28);
+        # a blink is any write that starts at the row's left border cell.
+        blinks = [w for w in a.writes
+                  if re.match(r"\x1b\[\d+;2H", re.sub(r"\x1b\[[0-9;]*m", "", w))]
         assert len(blinks) >= 2, a.writes
         want = value[:pos + 1] if pos < len(value) else value + " "
         for w in blinks:
             plain = re.sub(r"\x1b\[[0-9;]*m", "", w)
-            m = re.fullmatch(r"\x1b\[29;2H\u258a(.*)\x1b\[29;\d+H", plain, re.S)
-            assert m and m.group(1) == want, repr(plain)
+            m = re.fullmatch(r"\x1b\[(\d+);2H\u258a(.*)\x1b\[\1;\d+H", plain, re.S)
+            assert m and m.group(2) == want, repr(plain)
 
 
 @pytest.mark.asyncio

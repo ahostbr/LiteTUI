@@ -16,6 +16,14 @@ from litetui.plugins import model_switch
 from litetui.settings_service import SettingsService
 
 
+@pytest.fixture(autouse=True)
+def _keep_the_context_length(monkeypatch):
+    # /model asks which context length to run at (context_choice.ask, 2026-12-04)
+    # through a picker these headless arms cannot show; answer "keep the current one".
+    from litetui import context_choice
+    monkeypatch.setattr(context_choice, "ask", lambda app, backend, target, go: go(None))
+
+
 def saved():
     return json.loads(st.settings_path().read_text(encoding="utf-8"))
 
@@ -40,6 +48,7 @@ def instance(name, service=None):
     a.fetch_context_window = lambda: None
     a.apply_context_length = lambda: None
     a._probe_thinking = lambda: None
+    a._discover_effort_scale = lambda: None  # T1398 worker; no loop in these arms
     a._rpc_emit_model_state = lambda: None
     a.system_message = lambda *args: None
     a._model_id = "alpha"
@@ -164,18 +173,17 @@ def test_invalid_model_and_busy_or_unknown_backend_do_not_change_defaults():
     assert st.settings_path().read_bytes() == before
 
 
-def test_ninfer_model_picker_persists_only_conversation_artifact(monkeypatch):
+def test_ninfer_model_picker_persists_the_artifact_device_wide(monkeypatch):
+    # The settings that start an engine are DEVICE scope since 5f5ef63f (2026-10-24):
+    # the artifact a NInfer engine serves is one per machine, not per conversation.
     st.save(st.Settings())
     a = instance("a")
-    service = a._settings_service
-    before = st.settings_path().read_bytes()
     choice = str(paths.data_root() / "chosen.ninfer")
     monkeypatch.setattr(model_switch, "_ninfer_artifact_rows", lambda app: [(choice, "chosen")])
     a._on_settings_saved = lambda candidate: settings_runtime.persist_or_raise(a, candidate)
     monkeypatch.setattr(model_switch, "pick", lambda app, title, rows, callback, **kw: callback(choice))
     model_switch._pick_ninfer_artifact(a)
-    assert service.snapshot(cid("a")).saved.ninfer_artifact == choice
-    assert st.settings_path().read_bytes() == before
+    assert saved()["ninfer_artifact"] == choice  # persisted through the device scope
 
 
 def test_ninfer_pick_without_conversation_ignores_previous_save_failure(monkeypatch):

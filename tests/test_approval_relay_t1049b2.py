@@ -180,7 +180,7 @@ async def test_timeout_final_model_response_is_request_scoped(log, tmp_path, mon
         # Real unanswered relay -> authorization -> final native denial envelope.
         # Only transport is inert; the pre-tool hook never dispatches a command.
         from litetui.claude_tools import ClaudeTools
-        a.backend = SimpleNamespace(segment_id="timeout-test")
+        a.backend = SimpleNamespace(name=a.backend.name, segment_id="timeout-test")  # same engine: the setter publishes it
         bridge = ClaudeTools(a, a.backend, "timeout-test", workspace=tmp_path)
         result = await bridge.pre_tool({"tool_name": "Bash", "tool_input": DESTRUCTIVE}, "call-test", None)
         refusal = result["hookSpecificOutput"]["permissionDecisionReason"]
@@ -214,7 +214,7 @@ async def test_immutable_floor_final_response_keeps_retry_ban(log, tmp_path):
     from litetui.claude_tools import ClaudeTools
     from litetui.textfmt import tool_denied
     a = _seat()
-    a.backend = SimpleNamespace(segment_id="floor-test")
+    a.backend = SimpleNamespace(name=a.backend.name, segment_id="floor-test")  # same engine: the setter publishes it
     args = {"command": "rm -rf /"}
     decision = tool_policy.evaluate(INTERACTIVE, tool_policy.SHELL_POLICY, args,
                                     tmp_path, tool_name="Bash", shell="bash")
