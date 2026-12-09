@@ -46,8 +46,10 @@ def test_register_binds_the_monitor_command():
     # The registered handler is the module's _handle.
     handler = next(h for t, h, _ in ctx.commands if t == ("/monitor",))
     assert handler is plugin_mod._handle
-    # A palette row was also registered.
-    assert any(title == "Browser monitor" for title, _ in ctx.rows)
+    # The palette row rides on the command itself (2fdb0e38 removed the duplicate palette_row).
+    kw = next(k for t, _, k in ctx.commands if t == ("/monitor",))
+    assert kw.get("palette") == "Browser monitor"
+    assert ctx.rows == []
 
 
 def test_manifest_is_declared():

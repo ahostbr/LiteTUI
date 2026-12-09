@@ -57,6 +57,7 @@ def test_foreign_instance_with_same_pid_cannot_be_cancelled():
 def test_reused_foreign_pid_is_not_reported_alive(monkeypatch):
     from litetui import tasks, task_supervisor
     task = tasks.new_task('bash', {}, 'fixture')
+    task.owner_instance = 'another-instance'   # a row of OUR instance is alive by id, before any pid check
     task.owner_pid = 123456
     task.owner_created = 'old'
     monkeypatch.setattr(task_supervisor, 'process_creation_identity', lambda pid: 'new')

@@ -92,9 +92,10 @@ chk("...and gives a remedy the agent can perform itself",
 print("\n=== chrome: shot cannot return the picture ===")
 csrc = Path(chrome_tool.__file__).read_text(encoding="utf-8")
 d2 = chrome_tool.CHROME_TOOL_SPEC["function"]["description"]
-chk("🔴 the spec says shot returns a PATH, not the picture",
-    "returns a PATH, not the picture" in d2)
-chk("...and names view_image as the way to see it", "view_image" in d2)
+# e3957d96: shot now attaches its picture to the next message on a vision model.
+chk("🔴 the spec says the shot's picture is attached to the next message",
+    "attached to your next message automatically" in d2)
+chk("...and that a byte-identical repeat is not attached again", "NOT attached again" in d2)
 chk("the implementation refuses to claim success on a missing file",
     "reported success but wrote nothing" in csrc)
 

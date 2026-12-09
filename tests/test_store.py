@@ -117,8 +117,15 @@ def _run_checks():
     a3._store_injected = saved_meta["store_injected"]
     out = a3._request_messages()
     chk("resumed convo is not re-injected", out[0]["content"].count(m.STORE_HEADER) == 1)
-    chk("resumed convo content unchanged", out[0]["content"] == saved)
-    chk("a second request leaves it alone too", a3._request_messages()[0]["content"] == saved)
+    # a3 is a second owned seat (seats are exclusive, so it cannot be a2's), and the
+    # identity block above the store names that seat's own id and directory. What
+    # this guards is the injected store, so compare from its header on.
+    def store_part(text):
+        return text[text.index(m.STORE_HEADER):]
+
+    chk("resumed convo content unchanged", store_part(out[0]["content"]) == store_part(saved))
+    chk("a second request leaves it alone too",
+        store_part(a3._request_messages()[0]["content"]) == store_part(saved))
 
     print("\n=== an empty store injects nothing, and leaves no marker ===")
     b = make_app(with_store=False)
