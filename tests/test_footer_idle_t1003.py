@@ -48,12 +48,13 @@ class CaptureDriver(HeadlessDriver):
 
 def make_app():
     class Capture(m.LiteTUI):
-        def __init__(self):
+        def __init__(self, **kwargs):
             self.writes = []
-            super().__init__()
+            super().__init__(**kwargs)
             self.driver_class = CaptureDriver
 
-    a = Capture()
+    from _owned_seat import owned_app  # mutable startup needs an owned seat (e52007fe)
+    a = owned_app(app_class=Capture)
     a.available_models = ["a-model"]
     a.model_id = "a-model"
     a._connect = lambda: None

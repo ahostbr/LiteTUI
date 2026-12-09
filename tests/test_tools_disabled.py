@@ -36,6 +36,15 @@ class _Refused:
     stub fails instead of quietly permitting it.
     """
 
+    # Read with defaults on the way to a refusal, never a tool resolution: the MCP
+    # maintenance gate (_execute_tool) and the refusal text's prompt snapshot
+    # (tool_denied). Stated here so the strict __getattr__ does not trip on them.
+    _mcp_maintenance = False
+    _mcp_dispatch_blocked = None
+    _prompt_snapshot = None
+    _agent_session = None  # no owned seat: tool_denied reads prompts from the legacy path
+    convo_dir = None       # ...which is the conversation folder; none here
+
     def __init__(self, enabled: bool):
         self.tools_enabled = enabled
         self.looked_up: list[str] = []
