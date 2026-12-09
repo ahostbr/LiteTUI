@@ -47,9 +47,11 @@ def test_the_original_labels_are_still_word_for_word():
     scheduled completely it makes no sense to me").
     """
     labels = dict((v, k) for k, v in tool_profile_choices())
+    # 📌 2026-10-02 (1b317d8e, "ask for rare unrepresented shell forms by explicit
+    # ruling"): reworded again with its meaning; this is the wording that must not drift.
     assert labels[INTERACTIVE] == (
-        "interactive — acts freely, asks before deleting, extracting, "
-        "launching programs or dangerous commands"
+        "interactive — ordinary read-only commands never ask; destructive actions "
+        "and rare/unrepresented shell forms ask"
     )
     assert "scheduled" not in labels, "the removed profile is offered again"
 

@@ -32,7 +32,7 @@ def test_owner_can_always_manually_set_autonomous(monkeypatch, seat):
     if seat == "resumed":
         a._convo_settings = SimpleNamespace(tool_policy_profile=STRICT)
         a.convo_dir = "resume-test"
-        monkeypatch.setattr(m.convo_settings_mod, "save", lambda *_: None)
+        monkeypatch.setattr(m.convo_settings_mod, "save", lambda *_, **__: None)  # takes agent_session=
     monkeypatch.setattr(m.settings_runtime, "persist_or_raise", lambda *_: None)
 
     # Human cycle key and the footer toggle both use the same setter.

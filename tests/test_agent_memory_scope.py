@@ -117,7 +117,9 @@ def test_reparse_memory_path_fails_closed(tmp_path, session, monkeypatch):
 def test_host_authorization_root_comes_from_owned_session_not_args():
     # Source contract until separately gated launcher lifecycle integration.
     from litetui.app import LiteTUI
-    source = inspect.getsource(LiteTUI._authorize_action)
+    # The evaluation moved from _authorize_action into _policy_decision, which it calls.
+    assert 'self._policy_decision(' in inspect.getsource(LiteTUI._authorize_action)
+    source = inspect.getsource(LiteTUI._policy_decision)
     assert 'active_agent_memory_root=(self._agent_session.memory_root' in source
     assert "args.get('active_agent_memory_root'" not in source
     assert 'args.get("active_agent_memory_root"' not in source
