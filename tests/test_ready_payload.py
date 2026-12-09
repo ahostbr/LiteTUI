@@ -37,7 +37,9 @@ def _app(*, backend_name="lmstudio", model_id="qwen/a", loaded=("qwen/a",), rpc=
         key: llm_backend.ModelRow(key, None, "test", loaded=key in loaded)
         for key in a.available_models
     }
-    a.backend = SimpleNamespace(name=backend_name, loaded_models=lambda: list(loaded))
+    a.backend = SimpleNamespace(name=backend_name, loaded_models=lambda: list(loaded),
+                                base_url=lambda: "http://127.0.0.1:1234")
+    a.ctx_max = 0
     a._active_tool_profile = "interactive"
     a.emitted: list[dict] = []
     a._rpc_emit = a.emitted.append
@@ -136,7 +138,7 @@ def test_a_backend_with_no_name_reports_None_rather_than_a_string():
     None in the user's pill; null lets the host render nothing.
     """
     a = _app()
-    a.backend = SimpleNamespace(loaded_models=lambda: ["qwen/a"])
+    a.backend = SimpleNamespace(loaded_models=lambda: ["qwen/a"], base_url=lambda: "http://127.0.0.1:1234")
     assert _ready(a)["backend"] is None
 
     b = _app()

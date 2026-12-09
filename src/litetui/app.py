@@ -5802,6 +5802,13 @@ class LiteTUI(App):
 
         cs = convo_settings_mod.load(self.convo_dir)
         snapshot_model = cs.model or cs.execution.get('default_model')
+        # What this conversation itself recorded, before the agent's authority
+        # replaces it below; the T1027 notice compares against THIS, not cs.
+        recorded_identity = {
+            'backend': cs.backend or cs.execution.get('backend'),
+            'model': snapshot_model,
+            'thinking': cs.thinking_level or cs.execution.get('thinking_level'),
+        }
         if getattr(self, '_agent_session', None) is not None:
             from litetui.agent_launch_context import apply_settings
             apply_settings(self._agent_session, self.settings)
@@ -5864,11 +5871,28 @@ class LiteTUI(App):
             self.settings.backend = self._cli_initial_backend
         # T1027: a resume never switches engine SILENTLY. An explicit launch
         # still wins; it just has to say what it overrode.
-        recorded = cs.backend or cs.execution.get("backend")
-        if recorded and effective_cs.backend and recorded != effective_cs.backend:
+        # Ryan 2026-12-08 ("Agent wins, say so"): under owned storage the agent's
+        # backend/model/thinking rule a resume, and any difference from what the
+        # conversation recorded is said in one line, never applied silently.
+        recorded = recorded_identity['backend']
+        if getattr(self, '_cli_initial_backend', None) and recorded and effective_cs.backend \
+                and recorded != effective_cs.backend:
             self._system(
                 f"⚠ This conversation ran on {recorded}; this launch switches it to "
                 f"{effective_cs.backend}. Resume without --backend (or LITETUI_BACKEND) to keep {recorded}.")
+        else:
+            running = {'backend': effective_cs.backend, 'model': effective_cs.model,
+                       'thinking': effective_cs.thinking_level}
+            def _set(value):  # "default" is the absence of a choice, not a level
+                return value not in (None, '', 'default')
+            changed = [key for key in running
+                       if _set(recorded_identity[key]) and _set(running[key])
+                       and recorded_identity[key] != running[key]]
+            if changed:
+                was = ' / '.join(str(recorded_identity[key]) for key in changed)
+                now = ' / '.join(str(running[key]) for key in changed)
+                self._system(f"⚠ This conversation was saved on {was}; this agent runs {now}. "
+                             f"The agent's settings are used.")
         self._adopt_convo_backend(effective_cs)
         if getattr(getattr(self, '_backend', None), 'name', None) != previous_backend:
             # The previous engine's catalog says nothing about this engine.
@@ -6510,10 +6534,10 @@ class LiteTUI(App):
             "type": "ready",
             'launch_status': 'blocked' if getattr(self, '_cli_launch_error', None) else 'ready',
             'launch_error': getattr(self, '_cli_launch_error', None),
-            'base_url': self.backend.base_url(),
+            'base_url': (lambda url: url() if callable(url) else None)(getattr(self.backend, 'base_url', None)),
             'context_length': self.ctx_max,
             'context_requested': getattr(getattr(self, '_launch_options', None), 'context_length', None),
-            'context_source': 'user_declared' if self.backend.name == 'custom' else 'backend_reported',
+            'context_source': 'user_declared' if getattr(self.backend, 'name', None) == 'custom' else 'backend_reported',
             "protocol_version": 1,
             "management_protocols": [1],
             "capabilities": list(OPERATIONS),

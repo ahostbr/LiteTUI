@@ -44,6 +44,14 @@ def _no_invocation_environment(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_restart_hold(monkeypatch):
+    # The fixture's owned folder has no restart controller, so is_held would fail
+    # closed and retain every prompt. The restart hold is not these arms' subject.
+    from litetui import restart_checkpoint
+    monkeypatch.setattr(restart_checkpoint, "is_held", lambda _app: False)
+
+
 # ── 1. the turn's authority ──────────────────────────────────────────────────
 
 
@@ -63,6 +71,11 @@ class _OwnedFolder:
     def conversation_directory(self, _name):
         return self._directory
 
+    @property
+    def memory_root(self):
+        # The agent home seat prompts are read from (seat_prompts.home).
+        return self._directory / "agent-home"
+
 
 class _Host:
     """Just enough app for `hook_host.accept_prompt` and the real resolver."""
@@ -75,14 +88,15 @@ class _Host:
     def __init__(self, saved_profile: str, flag: str | None, convo_dir: Path):
         self.settings = st.Settings()
         self.settings.tool_policy_profile = saved_profile
+        self._agent_session = _OwnedFolder(convo_dir)
         cs_mod.save(convo_dir, cs_mod.ConvoSettings(tool_policy_profile=saved_profile),
-                    agent_session=_OwnedFolder(convo_dir))
+                    agent_session=self._agent_session)
         self._convo_settings = cs_mod.load(convo_dir)
         self._cli_tool_profile = flag
         self._active_tool_profile = flag or saved_profile
         self.backend = SimpleNamespace(name="codex", owns_native_turns=False)
         # At the T1043 fleet floor, so these arms test authority, not the floor.
-        self.model_id, self._thinking_level = "gpt-6-sol", "high"
+        self.model_id, self._thinking_level = "gpt-6.1-sol", "high"
         self.appended: list[dict] = []
 
     def _append(self, message):
@@ -263,6 +277,10 @@ def _launched_like_AcceptT1031(tmp_path: Path, flag_profile: str, saved_profile:
     h._cli_thinking_level = "high"
     h._thinking_level = "high"
     h._cli_tool_profile = flag_profile
+    # An owned launch acquires its session WITH the flags (agent_launch_context.ordinary),
+    # so the session's saved authority is the flags' own and validate_execution agrees.
+    h._agent_session.authority = SimpleNamespace(
+        backend="claude", model="claude-opus-5-5", thinking_level="high")
     return h
 
 
@@ -311,10 +329,12 @@ def test_CONTROL_an_unflagged_birth_still_copies_the_globals(tmp_path: Path) -> 
 
 
 def test_a_resume_that_SWITCHES_backend_says_so_out_loud(tmp_path: Path, monkeypatch) -> None:
-    cs_mod.save(tmp_path, cs_mod.ConvoSettings(backend="codex", model="gpt-6-sol"))
+    cs_mod.save(tmp_path, cs_mod.ConvoSettings(backend="codex", model="gpt-6-sol"),
+                agent_session=_OwnedFolder(tmp_path))
     monkeypatch.setattr(app_mod.llm_backend, "make_backend", lambda s: SimpleNamespace(name=s.backend))
     h = _BornHost(st.Settings(backend="claude"), tmp_path, "claude")
     h._cli_initial_backend = "claude"
+    h._agent_session.authority.backend = "claude"  # the owned launch carried the flag
     h._invocation_saved_values = {"backend": "codex"}
     h._adopt_convo_settings(born=False)
 
@@ -324,9 +344,13 @@ def test_a_resume_that_SWITCHES_backend_says_so_out_loud(tmp_path: Path, monkeyp
 
 
 def test_CONTROL_a_resume_on_its_born_backend_is_quiet(tmp_path: Path, monkeypatch) -> None:
-    cs_mod.save(tmp_path, cs_mod.ConvoSettings(backend="claude", model="claude-opus-5-5"))
+    cs_mod.save(tmp_path, cs_mod.ConvoSettings(backend="claude", model="claude-opus-5-5"),
+                agent_session=_OwnedFolder(tmp_path))
     monkeypatch.setattr(app_mod.llm_backend, "make_backend", lambda s: SimpleNamespace(name=s.backend))
     h = _BornHost(st.Settings(backend="codex"), tmp_path, "codex")
+    # Owned storage: the agent's authority, not the global, is what a resume runs on.
+    h._agent_session.authority = SimpleNamespace(
+        backend="claude", model="claude-opus-5-5", thinking_level=None)
     h._adopt_convo_settings(born=False)
 
     assert h.backend.name == "claude", "the convo's own backend, not the global"
