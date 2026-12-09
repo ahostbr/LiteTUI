@@ -1032,9 +1032,40 @@ def other_live_litetui(self_id: str | None = None) -> str | None:
         pid = data.get("session_pid")
         if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
             continue
-        if router_record.pid_is_live(pid):
+        if router_record.pid_is_live(pid) and not _pid_was_reused(pid, data):
             return str(data.get("name") or aid[:8])
     return None
+
+
+def _pid_was_reused(pid: int, row: dict) -> bool:
+    """True only when the process now holding `pid` provably is NOT the one
+    that wrote the row.
+
+    🔴 A LIVE PID IS NOT A LIVE SEAT. 2026-12-09: a headless fanout row retired
+    at 09:22 kept its pid 44044; a conhost.exe was born on 44044 at 09:32, and
+    every Basalt load raised "Another LiteTUI instance is running
+    (fanout-1796540694)" for a seat three days dead. Windows recycles pids fast.
+
+    ⚠️ UNKNOWN STAYS ALIVE. A process we cannot inspect (elevated, or gone
+    mid-read) returns no identity and is NOT reused, same reading as
+    `pid_is_live`: a needless question costs a click, a skipped one an OOM.
+    """
+    import math
+
+    from litetui.process_ancestry import process_ancestry
+
+    seen = process_ancestry(pid, stop_at=pid)
+    if not seen:
+        return False
+    born = seen[0].started_at
+    stamp = row.get("session_process_started_at")
+    if type(stamp) in (int, float) and math.isfinite(stamp) and stamp > 0:
+        return abs(born * 1000 - stamp) > 1000
+    try:  # older rows: the owner was born before it registered
+        registered = datetime.fromisoformat(row["registered_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return registered.tzinfo is not None and born > registered.timestamp() + 1
 
 
 def resolve_agent(token: str) -> tuple[str | None, str]:

@@ -124,6 +124,37 @@ def test_an_unreadable_row_is_skipped_not_fatal(registry) -> None:
     assert harness.other_live_litetui(SELF_ID) == "OpenBolt"
 
 
+def _stamped(registry, *, stamp_ms: float, born_s: float | None, monkeypatch) -> None:
+    from litetui import process_ancestry as pa
+
+    path = registry.dir / "55555555-5555-5555-5555-555555555555.json"
+    registry("55555555-5555-5555-5555-555555555555", backend="basalt",
+             pid=44044, name="fanout-1796540694", live=True)
+    row = json.loads(path.read_text(encoding="utf-8"))
+    row["session_process_started_at"] = stamp_ms
+    path.write_text(json.dumps(row), encoding="utf-8")
+    seen = [] if born_s is None else [pa.ProcessIdentity(44044, born_s)]
+    monkeypatch.setattr(pa, "process_ancestry", lambda pid, stop_at=None: seen)
+
+
+def test_a_REUSED_pid_is_not_a_sibling(registry, monkeypatch) -> None:
+    """2026-12-09: a retired fanout row's pid went to a conhost.exe born three
+    days later, and every Basalt load asked about a seat that no longer existed."""
+    _stamped(registry, stamp_ms=1796540694870.49, born_s=1796808762.0, monkeypatch=monkeypatch)
+    assert harness.other_live_litetui(SELF_ID) is None
+
+
+def test_the_SAME_process_still_counts(registry, monkeypatch) -> None:
+    _stamped(registry, stamp_ms=1796540694870.49, born_s=1796540694.8705, monkeypatch=monkeypatch)
+    assert harness.other_live_litetui(SELF_ID) == "fanout-1796540694"
+
+
+def test_an_UNINSPECTABLE_process_still_counts(registry, monkeypatch) -> None:
+    """No identity (elevated, or exiting mid-read) is unknown, and unknown asks."""
+    _stamped(registry, stamp_ms=1796540694870.49, born_s=None, monkeypatch=monkeypatch)
+    assert harness.other_live_litetui(SELF_ID) == "fanout-1796540694"
+
+
 class TestTheRule:
     """`needs_vram_confirmation` — three inputs, and every combination stated."""
 
