@@ -38,10 +38,30 @@ def _registered_parent(a, parent):
     a.seat.registered = True
     (harness.AGENTS_DIR / f"{a.seat.agent_id}.json").write_text(
         json.dumps({"agent_id": a.seat.agent_id, "spawned_by": parent}), encoding="utf-8")
+    if parent:
+        # T0340 (0166909e, 2026-10-03): agent answer authority requires a
+        # REGISTERED approver — create() computes human_only from
+        # _registered(approver), and can_answer refuses every answer of a
+        # human_only authority, so an unregistered spawner's APPROVE mail
+        # falls through as ordinary mail and the wait never resolves. In
+        # production the spawner is in the registry; the fixture must put it
+        # there too.
+        (harness.AGENTS_DIR / f"{parent}.json").write_text(
+            json.dumps({"agent_id": parent}), encoding="utf-8")
 
 
 def _seat(spawner=SPAWNER, *, agent_launched=False, rpc=False, host=False):
     a = owned_app()
+    # The relay's audit is fail-closed (c047ffa3, "verify repository audit
+    # readiness"): create() records the request into the conversation store
+    # BEFORE anyone is asked, and persistence_ready needs BOTH a materialised
+    # store (an owned seat's is staged until something writes it) AND a
+    # user-role message to bind the audit to (create() indexes the LAST one;
+    # with no conversation the index is None and the audit raises). t0495's
+    # ready() is the same two-line pattern; without it every arm here dies
+    # 'audit-error' before a single message is sent.
+    a._materialise_convo()
+    a._append({"role": "user", "content": "relay fixture: give the audit a message to bind to"})
     a.settings.tool_policy_profile = INTERACTIVE
     a._active_tool_profile = INTERACTIVE
     a._spawned_seat = bool(spawner)
@@ -109,7 +129,12 @@ async def _answer(a, state, verb, sender=SPAWNER):
     ident = re.search(r"appr-[0-9a-f]{12}", state["sent"][0][1]).group(0)
     delivered = []
     a._deliver_inbox = delivered.append
-    a._receive_mail({"from": sender, "body": f"{verb} {ident}"})
+    # Real inbox mail carries the seat it is addressed to, and can_answer has
+    # required `to == authority.requester` since 0166909e (2026-10-03): a bare
+    # {"from","body"} answer is ineligible and falls through as ordinary mail,
+    # so the waiting future never resolves. The T0210 arm below already sends
+    # the field; this helper predates the check.
+    a._receive_mail({"to": a.seat.agent_id, "from": sender, "body": f"{verb} {ident}"})
     return ident, delivered
 
 
@@ -231,13 +256,51 @@ async def test_REFUSE_agent_launched_without_a_spawner_stops_and_logs_never_a_hu
 
 
 @pytest.mark.asyncio
-async def test_HAND_ryans_unmarked_launch_refuses_ONE_action_logs_and_goes_on(wire, tmp_path):
-    """Marquee Q1: (d) keeps refuse-one-action; it gains only the log."""
+@pytest.mark.parametrize("answer, result_ok, stops", [
+    (m.tool_approval.ONCE, True, False),     # a person said yes: the action proceeds
+    (m.tool_approval.DENIED, False, True),   # DENY STOPS THE TURN (user, 2026-08-24)
+])
+async def test_HAND_ryans_unmarked_launch_asks_the_dialog_on_an_interactive_seat(
+        wire, tmp_path, monkeypatch, answer, result_ok, stops):
+    """Ryan 2026-12-08 ruling on the old reds: "D4(b) wins". Presence is a
+    property of the SEAT, not of the message's origin: an INTERACTIVE seat with
+    a local UI ASKS at the dialog on an unattended turn, Owner's unmarked
+    launch included (route hand). Marquee Q1's in-words refuse-one-action
+    survives HEADLESS only — pinned below. The route-hand no_spawner log is
+    untouched by the ruling: it fires before the ask."""
     a = _seat(spawner=None, agent_launched=False)
+    state = wire(a)
+    asked = []
+
+    async def dialog(_app, _body, **_k):
+        asked.append(True)
+        return answer
+
+    monkeypatch.setattr(m, "show_dialog", dialog)
+    result = await _door(a, tmp_path, "scheduled")
+    assert asked == [True], "the interactive seat must ASK, not refuse in words"
+    if result_ok:
+        assert result is None
+    else:
+        text, ok = result
+        assert ok is False and isinstance(text, str) and text
+        assert a._stop_reason == "[stopped — you denied bash]"
+    assert a._stop_requested is stops
+    assert [kw["status"] for kw in _relay_log(state)] == ["no_spawner"]
+
+
+@pytest.mark.asyncio
+async def test_HAND_ryans_unmarked_launch_headless_refuses_in_words_and_goes_on(wire, tmp_path):
+    """The Q1 arm where D4(b) does not reach: a HEADLESS seat has no keyboard,
+    so the unattended turn keeps the in-words refusal and the rest of the turn
+    goes on. (c, 2026-12-08): the refusal names the deciding signals."""
+    a = _seat(spawner=None, agent_launched=False, rpc=True)
     state = wire(a)
     text, ok = await _door(a, tmp_path, "scheduled")
     assert ok is False and not a._stop_requested
     assert "nobody is here to confirm" in text
+    assert "source=scheduled" in text and "route=hand" in text
+    assert state["sent"] == []
     assert [kw["status"] for kw in _relay_log(state)] == ["no_spawner"]
 
 
@@ -259,11 +322,40 @@ async def test_CONTROL_HAND_typed_still_gets_the_modal(monkeypatch, tmp_path):
 # ── Owner's own: unchanged, and out of B ─────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_CONTROL_ryans_own_unattended_is_refused_with_no_relay_no_log_no_stop(wire, tmp_path):
+async def test_CONTROL_ryans_own_interactive_asks_the_dialog_no_relay_no_log(wire, tmp_path, monkeypatch):
+    """Ryan 2026-12-08 ruling on the old reds: "D4(b) wins". Owner's own seat
+    (route own) with a local UI ASKS at the dialog on an unattended turn —
+    presence is a property of the SEAT, and a 3 AM cron on such a seat waits
+    on the dialog (the accepted trade-off, D4(b) comment). No relay send and
+    no log: route own is neither hand nor host."""
     a = _ryans(_seat(spawner=SPAWNER))
     state = wire(a)
+    asked = []
+
+    async def dialog(_app, _body, **_k):
+        asked.append(True)
+        return m.tool_approval.DENIED
+
+    monkeypatch.setattr(m, "show_dialog", dialog)
     text, ok = await _door(a, tmp_path, "scheduled")
-    assert ok is False and not a._stop_requested and "nobody is here to confirm" in text
+    assert asked == [True], "the interactive seat must ASK, not refuse in words"
+    assert ok is False and isinstance(text, str) and text
+    assert a._stop_requested
+    assert a._stop_reason == "[stopped — you denied bash]"
+    assert state["sent"] == [] and _relay_log(state) == []
+
+
+@pytest.mark.asyncio
+async def test_CONTROL_ryans_own_headless_refuses_in_words_no_relay_no_log(wire, tmp_path):
+    """The headless arm D4(b) leaves alone: no keyboard, so the unattended
+    turn keeps the in-words refusal and goes on — no stop, no relay, no log.
+    (c, 2026-12-08): the refusal names the deciding signals."""
+    a = _ryans(_seat(spawner=SPAWNER, rpc=True))
+    state = wire(a)
+    text, ok = await _door(a, tmp_path, "scheduled")
+    assert ok is False and not a._stop_requested
+    assert "nobody is here to confirm" in text
+    assert "source=scheduled" in text and "route=own" in text
     assert state["sent"] == [] and _relay_log(state) == []
 
 
@@ -390,10 +482,23 @@ async def test_T0210_explicit_resumed_startup_changes_authority_not_old_process(
     monkeypatch.setenv("LITEHARNESS_SPAWNED_BY", old_leader)
     old = owned_app()
     _registered_parent(old, old_leader)
+    # Same fail-closed audit contract as the _seat() fixture above: create()
+    # needs a materialised store AND a user-role message to bind to, or it
+    # raises ApprovalAuditError — approve_over_rpc then returns None having
+    # popped its waiter, and `next(iter(old._approval_waiters))` below
+    # raises StopIteration before any mail is exercised.
+    old._materialise_convo()
+    old._append({"role": "user", "content": "T0210 fixture: the audit needs a message to bind to"})
     old._rpc_emit = lambda *_: None
     old._deliver_inbox = lambda *_: None
     decision = tool_policy.PolicyDecision(tool_policy.CONFIRM, INTERACTIVE, frozenset(), "fixture")
-    waiting = asyncio.create_task(tool_approval.approve_over_rpc(old, "fixture", {}, decision, timeout=0.2))
+    # The budget must outlast the SECOND owned_app() build below: it runs
+    # synchronously on this loop (the waiter cannot poll meanwhile), and
+    # can_answer refuses an answer once monotonic passes the deadline — at
+    # 0.2 s the DENY mail below always arrived expired and the wait returned
+    # None. The subject here is authority routing across a resumed startup,
+    # not the 0.2 s race.
+    waiting = asyncio.create_task(tool_approval.approve_over_rpc(old, "fixture", {}, decision, timeout=5.0))
     await asyncio.sleep(0)
     ident = next(iter(old._approval_waiters))
     # Model only the new process's supported launcher envelope, never launch a seat.
