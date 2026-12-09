@@ -264,7 +264,12 @@ def test_only_cancellable_tool_and_hook_providers_opt_in():
             if (isinstance(node, ast.Call)
                     and any(k.arg == "kill_on_close" for k in node.keywords)):
                 optins.append(py.name)
-    assert sorted(optins) == ["core_tools.py", "lifecycle_hooks.py"], (
+    # Each later opt-in is a cancellable child its owner holds the handle of:
+    #   agent_monitor.py  - the Monitor tool's command (88b8c5b7, a tool, cancellable)
+    #   gpu_job_plugin.py - the gpu_job tree (T1461, 3a81e170; its own comment at the call)
+    #   launch_options.py - the /custom server the app holds and must reap on exit (9bd27b1a)
+    assert sorted(optins) == ["agent_monitor.py", "core_tools.py", "gpu_job_plugin.py",
+                              "launch_options.py", "lifecycle_hooks.py"], (
         f"kill_on_close is passed from {optins}; only cancellable tools and hooks may"
     )
 

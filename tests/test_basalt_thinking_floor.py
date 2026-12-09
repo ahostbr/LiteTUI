@@ -113,7 +113,7 @@ def test_a_compaction_takes_no_floor_at_all():
 def test_only_the_chat_call_in_app_asks_for_the_floor():
     text = (SRC / "app.py").read_text(encoding="utf-8")
     calls = len(re.findall(r"TurnEngine\.(?:chat_request|compact_request)\(", text))
-    assert calls == 3  # the T1318 pin still holds: one chat site, two compaction sites
+    assert calls == 4  # one chat site, two compaction sites, the T1460 slice (bf71c0e5)
     floors = len(re.findall(
         r"thinking_floor=TurnEngine\.thinking_floor_for\(self\.settings, self\.backend\.name\)", text))
     assert floors == 1

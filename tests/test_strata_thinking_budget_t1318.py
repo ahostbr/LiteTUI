@@ -134,7 +134,8 @@ def test_every_turn_engine_call_in_app_asks_for_the_backends_budget():
     text = (SRC / "app.py").read_text(encoding="utf-8")
     calls = len(re.findall(r"TurnEngine\.(?:chat_request|compact_request)\(", text))
     wired = len(re.findall(r"thinking_budget=TurnEngine\.thinking_budget_for\(self\.settings, self\.backend\.name\)", text))
-    assert calls == 3 and wired == calls
+    # One chat site, two compactions, and the T1460 compaction SLICE (bf71c0e5): four.
+    assert calls == 4 and wired == calls
     assert "thinking_budget=self.settings.ninfer_thinking_budget" not in text
 
 
