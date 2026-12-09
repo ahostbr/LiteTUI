@@ -183,21 +183,23 @@ def test_the_cycle_visits_every_SELECTABLE_profile_and_returns():
 
 
 # ── the footer: shows the RESOLVED level, and moves when it moves ──────────
+# The level moved from the status line to the permission line below it
+# (permission_label_text, beside plan:on/off); what is asserted is unchanged.
 
 @pytest.mark.asyncio
 async def test_the_footer_names_the_level_and_follows_a_cycle():
     a = _ryans(make_app(AUTONOMOUS))
     async with a.run_test(size=(120, 45)) as pilot:
         await pilot.pause()
-        assert profile_text(AUTONOMOUS) in a.ctx_label_text.plain
+        assert profile_text(AUTONOMOUS) in a.permission_label_text.plain
 
         a.action_cycle_tool_profile()
         await pilot.pause()
         assert a.settings.tool_policy_profile == INTERACTIVE
-        assert profile_text(INTERACTIVE) in a.ctx_label_text.plain, (
+        assert profile_text(INTERACTIVE) in a.permission_label_text.plain, (
             "the footer kept naming the old level after a cycle"
         )
-        assert profile_text(AUTONOMOUS) not in a.ctx_label_text.plain
+        assert profile_text(AUTONOMOUS) not in a.permission_label_text.plain
 
 
 @pytest.mark.asyncio
@@ -231,7 +233,7 @@ async def test_the_footer_shows_the_RESOLVED_level_not_the_stored_one(monkeypatc
         await pilot.pause()
         assert a.settings.tool_policy_profile == INTERACTIVE
         assert a._active_tool_profile == AUTONOMOUS
-        assert profile_text(AUTONOMOUS) in a.ctx_label_text.plain, (
+        assert profile_text(AUTONOMOUS) in a.permission_label_text.plain, (
             "the footer showed the STORED level while another one governed"
         )
 
