@@ -174,6 +174,7 @@ async def test_shared_tool_door_rechecks_after_human_authorization(change):
     host.plugins.policy_for = lambda _: object()
     host.settings = NS(tools_disabled=[])
     host._rpc_emit = lambda _: None
+    host._loop_refusal = lambda _name, _args: None  # the loop breaker is not this arm's subject
     calls = []
     host._dispatch_for = lambda _: lambda args: calls.append(args)
     registered = build_inventory(active, host)[1]

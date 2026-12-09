@@ -180,6 +180,8 @@ async def test_host_authorization_passes_seat_setting(interpreter, tmp_path, mon
     app = NS(settings=NS(tool_always_allow=[], tool_deny=[],
                          tool_trusted_interpreters=[str(interpreter)]),
              _active_tool_profile=tp.INTERACTIVE)
+    # The door evaluates through its own _policy_decision (moved out of _authorize_action).
+    app._policy_decision = lambda *a, **k: LiteTUI._policy_decision(app, *a, **k)
     assert await LiteTUI._authorize_action(app, 'bash', {'command': f'"{interpreter}" script.py'},
                                           tp.SHELL_POLICY, workspace=tmp_path / 'workspace') is None
     assert seen == [[str(interpreter)]]

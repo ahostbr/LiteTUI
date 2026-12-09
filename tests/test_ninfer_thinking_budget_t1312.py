@@ -130,8 +130,9 @@ def test_every_turn_engine_call_in_app_passes_the_setting():
     calls = len(re.findall(r"TurnEngine\.(?:chat_request|compact_request)\(", text))
     wired = len(re.findall(r"thinking_budget=TurnEngine\.thinking_budget_for\(self\.settings, self\.backend\.name\)", text))
     pinned = len(re.findall(r"pinned_effort=\(getattr\(self, \"_last_chat_effort\"", text))
-    assert calls == 3 and wired == calls
-    assert pinned == 2, "both compaction requests must pass the chat effort they are pinned to"
+    # One chat site, two compactions, and the T1460 compaction SLICE (bf71c0e5): four.
+    assert calls == 4 and wired == calls
+    # The slice request is not pinned: its prompt is a slice, not the chat prefix, so there is no cache to match.`n    assert pinned == 2, "both compaction requests must pass the chat effort they are pinned to"
 
 
 class BoundHost(App):

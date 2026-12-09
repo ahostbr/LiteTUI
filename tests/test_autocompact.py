@@ -90,17 +90,21 @@ def test_unrelated_failure_marker_does_not_block():
 
 
 # --- placement: the actual defect was WHERE the check ran -------------------
-def _stream_loop() -> ast.For:
+def _stream_loop() -> ast.stmt:
     tree = ast.parse(io.open(APP_SRC, encoding="utf-8").read())
     cls = next(n for n in tree.body
                if isinstance(n, ast.ClassDef) and n.name == "LiteTUI")
     fn = next(n for n in cls.body
               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
               and n.name == "_stream")
+    # The tool loop was `for _iteration in range(...)`; it is now
+    # `while _iteration < self.settings.tool_iterations:`. Either shape is the loop.
     loops = [n for n in ast.walk(fn)
-             if isinstance(n, ast.For)
-             and isinstance(n.target, ast.Name) and n.target.id == "_iteration"]
-    assert len(loops) == 1, f"expected one `for _iteration` loop, got {len(loops)}"
+             if (isinstance(n, ast.For)
+                 and isinstance(n.target, ast.Name) and n.target.id == "_iteration")
+             or (isinstance(n, ast.While) and isinstance(n.test, ast.Compare)
+                 and isinstance(n.test.left, ast.Name) and n.test.left.id == "_iteration")]
+    assert len(loops) == 1, f"expected one `_iteration` loop, got {len(loops)}"
     return loops[0]
 
 

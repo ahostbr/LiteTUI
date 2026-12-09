@@ -23,6 +23,14 @@ from textual.widgets import OptionList  # noqa: E402
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _keep_the_context_length(monkeypatch):
+    # /model asks which context length to run at (context_choice.ask, 2026-12-04);
+    # these arms measure the MODEL picker, so that second question answers "keep".
+    from litetui import context_choice
+    monkeypatch.setattr(context_choice, "ask", lambda app, backend, target, go: go(None))
+
+
 def make_app():
     a = owned_app()
     a.available_models = ["a-model", "b-model", "c-model"]

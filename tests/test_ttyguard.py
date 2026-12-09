@@ -38,7 +38,14 @@ _SPAWN = re.compile(r"subprocess\.(run|Popen|call|check_output|check_call)\(")
 # The envelope itself, and this file (which must name the pattern to scan for
 # it — the regex text does not self-match, but the whitelist is defence in
 # depth, not faith).
-_WHITELIST = {"ttyguard.py"}
+#: fleet_policy.py is a byte-identical copy of liteharness's canonical file
+#: (test_fleet_floor_t1043::test_the_copy_is_byte_identical_to_liteharness), which
+#: cannot import litetui.ttyguard; its one child (`codex debug models`) is fixed there.
+_WHITELIST = {"ttyguard.py", "fleet_policy.py"}
+#: Exact lines, not files, that HAND the terminal to a child on purpose. cli.py's
+#: /agent-new relaunch runs after app.run() has returned: the child IS the next TUI
+#: and must own stdin/stdout, so capturing it (ttyguard.run) would break the handoff.
+_HANDOFFS = {("cli.py", "code = subprocess.call(relaunch, env=getattr(app, '_relaunch_env', None))"[:60])}
 
 
 def _is_runtime(name: str) -> bool:
@@ -68,6 +75,8 @@ def test_no_child_process_escapes_the_envelope():
         rel = f.relative_to(REPO / "src")
         text = f.read_text(encoding="utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
+            if (f.name, line.strip()[:60]) in _HANDOFFS:
+                continue
             if _SPAWN.search(line):
                 violations.append(f"{rel}:{i}: {line.strip()[:90]}")
     assert not violations, (

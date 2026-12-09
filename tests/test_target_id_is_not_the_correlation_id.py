@@ -356,6 +356,7 @@ def test_CONTROL_a_command_with_no_target_is_unaffected(monkeypatch, tmp_path) -
     answer/approve could not tell a separation from a change to every command."""
     replies: list[dict] = []
     monkeypatch.setattr(rpc_mod, "rpc_emit", lambda d: replies.append(d))
+    from _owned_seat import conversation_id, owned_session
     from litetui import paths
     from litetui.conversation import ConversationRepository
     monkeypatch.setattr(paths, "CONVO_DIR", tmp_path / ".convos")
@@ -364,8 +365,9 @@ def test_CONTROL_a_command_with_no_target_is_unaffected(monkeypatch, tmp_path) -
         def __init__(self) -> None:
             super().__init__()
             self.submitted: list[str] = []
-            self.store = ConversationRepository()
-            self.store.stage("fixture")
+            # Staging a conversation needs an owned agent (e52007fe).
+            self.store = ConversationRepository(agent_session=owned_session(paths.data_root()))
+            self.store.stage(conversation_id("fixture"))
 
         def _submit_text(self, text: str, alt_chord: bool = False, *, source="typed") -> None:
             assert source == "rpc"

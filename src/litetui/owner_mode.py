@@ -95,8 +95,8 @@ def require_handoff() -> None:
     """
     try:
         with tempfile.TemporaryDirectory(prefix="litetui-owner-probe-") as empty:
-            probe = subprocess.run([*handoff_command(), "owner-handoff", "--memory", empty],
-                                   capture_output=True, text=True, timeout=60)
+            from litetui import ttyguard
+            probe = ttyguard.run([*handoff_command(), "owner-handoff", "--memory", empty], timeout=60)
     except (OSError, subprocess.SubprocessError):
         probe = None
     text = "" if probe is None else (probe.stdout or "") + (probe.stderr or "")
@@ -117,8 +117,9 @@ def run_handoff(memory_dir: Path, agent_id: str | None = None, timeout: float = 
     if agent_id:
         env["LITEHARNESS_AGENT_ID"] = agent_id
     try:
-        done = subprocess.run([*handoff_command(), "owner-handoff", "--memory", str(memory_dir)],
-                              capture_output=True, text=True, timeout=timeout, env=env)
+        from litetui import ttyguard
+        done = ttyguard.run([*handoff_command(), "owner-handoff", "--memory", str(memory_dir)],
+                            timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"could not run liteharness owner-handoff: {exc}"
     output = ((done.stdout or "") + (done.stderr or "")).strip()

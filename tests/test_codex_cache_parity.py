@@ -6,14 +6,20 @@ open: the TPS denominator contract, the reconnect counter rebase, and the
 post-compaction usage reconciliation.
 """
 
-import json
-from pathlib import Path
-
 from litetui.codex_usage import NativeUsage
 from litetui.turnstats import TpsState
 
-EVIDENCE = (Path(__file__).resolve().parents[1] / "Docs" / "Plans"
-            / "codex-host-parity-evidence" / "astra-six-mode-usage.json")
+# The live six-mode Astra run's `latest` usage (b164cb5d). The evidence file under
+# Docs/Plans left the public tree in c48a6af1, so the measured numbers live here:
+# (effort, inputTokens, outputTokens, reasoningOutputTokens, totalTokens).
+EVIDENCE_ROWS = (
+    ("low", 28062, 5, 0, 28067),
+    ("medium", 34593, 5, 0, 34598),
+    ("high", 34608, 5, 0, 34613),
+    ("xhigh", 34623, 5, 0, 34628),
+    ("max", 34638, 23, 16, 34661),
+    ("ultra", 34774, 5, 0, 34779),
+)
 
 
 def snapshot(inp, out, *, cached=0, reasoning=0, total=None):
@@ -38,7 +44,9 @@ def test_output_tokens_already_include_reasoning_so_tps_must_not_add_them():
     is INCLUSIVE of reasoningOutputTokens, and a TPS numerator that adds
     reasoning on top would double-count every thinking token.
     """
-    rows = json.loads(EVIDENCE.read_text(encoding="utf-8"))
+    rows = [{"effort": e, "latest": {"inputTokens": i, "outputTokens": o,
+                                     "reasoningOutputTokens": r, "totalTokens": t}}
+            for e, i, o, r, t in EVIDENCE_ROWS]
     reasoning_rows = [r for r in rows if r["latest"].get("reasoningOutputTokens")]
     assert reasoning_rows, "evidence file carries no sample with reasoning tokens"
     for row in rows:

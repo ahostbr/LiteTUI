@@ -239,11 +239,16 @@ def test_answer_and_delivery_survive_repository_reload_without_duplicate_queue(t
     from litetui.codex_steering import restore_queue
     from litetui.conversation import ConversationRepository
 
+    from _owned_seat import conversation_id, owned_session
+    from litetui import paths
+
     manager, metadata, _, _ = fixture()
     app = manager.transport.app
-    store = ConversationRepository()
-    store.convo_dir = tmp_path
-    store.convo_path = tmp_path / "questions.jsonl"
+    # Writing a conversation needs an owned agent (e52007fe).
+    store = ConversationRepository(agent_session=owned_session(paths.data_root()))
+    store.stage(conversation_id("questions"))
+    store.convo_dir.mkdir(parents=True, exist_ok=True)
+    store.pending = False
     app.store = store
     app._edit = lambda index, _: store.record_edit(index, app.conversation[index])
     entry = {

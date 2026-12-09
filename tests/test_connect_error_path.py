@@ -68,7 +68,7 @@ def _app(backend):
     a.backend = backend
     a.said: list[str] = []
     a._system = lambda msg, *x, **k: a.said.append(str(msg))
-    a._update_header = lambda: None
+    a.update_header = lambda: None  # renamed from _update_header; the stub must hold
     a._fetch_ctx_window = lambda: None
     return a
 

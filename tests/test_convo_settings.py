@@ -354,7 +354,8 @@ def test_an_EMPTY_model_list_is_unknown_and_never_triggers_the_fallback(tmp_path
     a.available_models = []
     a._adopt_convo_settings(born=False)
     assert a.model_id == owned_session.authority.model
-    assert a.said == []
+    # Only the ruled "saved on X; this agent runs Y" notice (Ryan 2026-12-08), no fallback line.
+    assert [text for text in a.said if 'saved on' not in text] == []
     assert cs_mod.path_for(d).read_bytes() == before
 
 

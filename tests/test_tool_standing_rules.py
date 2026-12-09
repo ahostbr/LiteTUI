@@ -80,7 +80,10 @@ def test_an_allow_rule_for_LESS_authority_does_not_cover_MORE(tmp_path):
                    tool_name="shell")
     approved = rule_key("shell", plain.capabilities)
 
-    escalated = decide(INTERACTIVE, SHELL_POLICY, {"command": "rm -rf /"}, tmp_path,
+    # Not `rm -rf /`: the deny floor refuses a drive-root delete outright now (stricter
+    # than CONFIRM), so it never reaches the rule. A destructive call the floor allows
+    # to be asked about is what proves the rule does not cover it.
+    escalated = decide(INTERACTIVE, SHELL_POLICY, {"command": "rm -rf build"}, tmp_path,
                        tool_name="shell", always_allow=frozenset({approved}))
     assert DESTRUCTIVE_IRREVERSIBLE in escalated.capabilities, "precondition: args escalate it"
     assert escalated.action == CONFIRM, (

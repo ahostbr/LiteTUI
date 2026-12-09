@@ -138,6 +138,18 @@ INDIRECT: dict[str, str] = {
 from litetui import strata_options  # noqa: E402
 CATALOG_READ = set(strata_options.FIELD_NAMES)
 
+#: Fields read by NAME held in a constant or table, so no `settings.<name>` spelling and no
+#: getattr string literal exists to find. Each group names its reader; the proof arm below
+#: checks every claim against the source rather than trusting this list.
+from litetui import basalt_engine, free_tier, turn_engine  # noqa: E402
+from litetui import permission_judge as _permission_judge  # noqa: E402
+FREE_TIER_KEYS = {s.key_env.lower() for s in free_tier.SOURCES
+                  if s.key_env and s.key_env != free_tier.CLINE_LOGIN}   # free_tier.saved_key
+GLOBAL_VALUE_READS = {"subagent_route", "allow_local_subagents"}          # service.global_value(name)
+KEYED_READ = (FREE_TIER_KEYS | GLOBAL_VALUE_READS
+              | set(turn_engine._THINKING_BUDGET_SETTING.values())       # the turn's budget table
+              | {basalt_engine.EXTRA_FIELD, _permission_judge.SETTING})
+
 
 #: Local aliases for the settings object, e.g. `s = self.settings`. Without
 #: these the detector reports a FALSE POSITIVE for every field read through
@@ -181,7 +193,8 @@ def test_every_setting_is_read_somewhere():
     dead = [
         f.name
         for f in fields(Settings)
-        if f.name not in INDIRECT and f.name not in CATALOG_READ and not _reads(f.name)
+        if f.name not in INDIRECT and f.name not in CATALOG_READ and f.name not in KEYED_READ
+        and not _reads(f.name)
     ]
     assert dead == [], (
         "These settings render in /settings and change nothing:\n  "
@@ -210,6 +223,23 @@ def test_indirect_fields_really_are_in_the_helper():
     emitted = set(settings_mod.sampling_kwargs(s))
     missing = sorted(set(INDIRECT) - emitted)
     assert missing == [], f"allowlisted as indirect but sampling_kwargs never emits: {missing}"
+
+
+def test_every_keyed_read_is_really_read_by_its_reader():
+    """KEYED_READ is only honest while each named reader reads by that name.
+
+    Without this, adding a field to KEYED_READ would silence the dead-control
+    arm the way an unchecked INDIRECT entry would."""
+    names = {f.name for f in fields(Settings)}
+    assert KEYED_READ <= names, f"not settings fields: {sorted(KEYED_READ - names)}"
+    src = lambda mod: Path(mod.__file__).read_text(encoding="utf-8")  # noqa: E731
+    assert "getattr(settings_mod.load(), key_env.lower()" in src(free_tier)
+    assert len(FREE_TIER_KEYS) > 5, "free_tier.SOURCES stopped naming its keyed sources"
+    for name in GLOBAL_VALUE_READS:
+        assert (f'global_value("{name}")' in RUNTIME or f"global_value('{name}')" in RUNTIME), name
+    assert "_THINKING_BUDGET_SETTING.get(" in src(turn_engine)
+    assert "getattr(settings, EXTRA_FIELD" in src(basalt_engine)
+    assert "getattr(getattr(app, \"settings\", None), SETTING" in src(_permission_judge)
 
 
 def test_detector_can_still_fail():
@@ -262,6 +292,6 @@ def test_no_setting_is_read_only_by_the_settings_screen():
     screen = (ROOT / "src" / "litetui" / "settings_screen.py").read_text(encoding="utf-8")
     assert "f-{name}" in screen or "f-" in screen  # sanity: the screen builds ids
     for f in fields(Settings):
-        if f.name in INDIRECT or f.name in CATALOG_READ:
+        if f.name in INDIRECT or f.name in CATALOG_READ or f.name in KEYED_READ:
             continue
         assert _reads(f.name), f"{f.name} is not read anywhere in the runtime"

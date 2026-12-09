@@ -232,7 +232,8 @@ def test_lmstudio_still_announces_because_the_caller_hands_one_notice(monkeypatc
     order: list[str] = []
 
     class _LMS:
-        def llm(self, key, config=None):
+        # 52ec401d: the backend's own LMStudioSession loads with .load(key, config=...).
+        def load(self, key, config=None):
             order.append("llm")
 
     monkeypatch.setattr(backend, "_sdk", lambda: _LMS())

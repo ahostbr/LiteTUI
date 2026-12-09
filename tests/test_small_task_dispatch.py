@@ -312,7 +312,12 @@ def test_malformed_envelope_never_launches(owned, args):
 def test_real_launcher_resolver_door_fake_process_boundary(owned, request_data, monkeypatch):
     app, calls = owned
     monkeypatch.setattr(dispatch.harness, '_cli', REAL_CLI)
-    def process(argv, timeout):
+    real_run = dispatch.harness.ttyguard.run
+
+    def process(argv, timeout, **kwargs):
+        # The git receipt checks go through the same envelope; only the launcher is faked.
+        if argv[0] == 'git':
+            return real_run(argv, timeout=timeout, **kwargs)
         calls.append(argv)
         assert argv[0] == 'fixture-launcher'
         assert argv[1:3] == ['spawn', '--split']

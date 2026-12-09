@@ -704,7 +704,7 @@ def test_the_check_is_called_from_the_judge_only():
     assert len(_calls(Path(pj.__file__), "assess")) == 1
 
 
-def test_the_door_has_five_callers_and_only_the_tool_executor_runs_the_registrys_entry():
+def test_the_door_has_six_callers_and_only_the_tool_executor_runs_the_registrys_entry():
     """Condition 4 rests on this: a call that carries NO workspace and a core tool's name
     came through `_execute_tool`, which runs exactly the registry's entry. A new caller
     of the door changes one of the numbers here."""
@@ -720,6 +720,7 @@ def test_the_door_has_five_callers_and_only_the_tool_executor_runs_the_registrys
         "codex_native_policy.py": [("", True)],       # native tools as "bash", the launch workspace
         "hook_host.py": [("", True)],                 # hook processes
         "codex_app_server.py": [("codex_approval", False)],   # a fixed name that is no shell tool
+        "gpu_job_plugin.py": [("gpu_job", False)],    # T1461 (3ac8628d): a fixed name that is no core tool
     }
     # EVERY way of naming the door, not only a call written `x._authorize_action(...)`
     # (review of 192bb56, P2). An alias (`door = app._authorize_action`), a
@@ -734,7 +735,7 @@ def test_the_door_has_five_callers_and_only_the_tool_executor_runs_the_registrys
             elif isinstance(node, ast.Constant) and node.value == "_authorize_action":
                 constants[path.name] = constants.get(path.name, 0) + 1
     assert references == {"claude_tools.py": 1, "codex_native_policy.py": 1, "hook_host.py": 1,
-                          "codex_app_server.py": 1, "app.py": 1}, references
+                          "codex_app_server.py": 1, "gpu_job_plugin.py": 1, "app.py": 1}, references
     assert constants == {"app.py": 1}, constants
     # in the four modules the one reference IS the call found above (no alias among them)
     assert {name: len(calls) for name, calls in found.items()} == {
@@ -806,8 +807,11 @@ def test_the_core_tools_are_registered_as_the_judge_expects():
     assert ("ctx.tool(powershell_spec(), partial(tool_powershell, agent_id=agent_id), "
             "policy=SHELL_POLICY)") in source
     assert core_tools.SHELL_POLICY is tp.SHELL_POLICY and core_tools.PLUGIN.id == "core-tools"
-    # the tool starts its shell in the process's own directory, and hands bash the text whole
-    assert "cwd=str(Path.cwd())," in source
+    # the tool starts its shell in the process's own directory unless a `cwd` argument
+    # names another (T1455-C, d274ad61); such a call is never plain-read eligible
+    # (plain_read.ARGUMENT_KEYS has no cwd), so the judge's directory stays the cwd.
+    assert "cwd=str(_resolve_path(cwd)) if cwd else str(Path.cwd())," in source
+    assert "cwd" not in plain_read.ARGUMENT_KEYS
     assert '_run_shell([exe, "-c", command], shell=False' in source
 
 

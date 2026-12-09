@@ -26,7 +26,8 @@ def test_tts_timeout_control_and_validation_are_wired():
     assert "_validate_tts_timeout(out.tts_timeout)" in source
     assert "_tts_timeout_from_input" in source
     assert "timeout=timeout" in source
-    assert "input Speak toggle" in source
+    # 4e0eca68 replaced the input Speak toggle with per-response Speak / Stop.
+    assert "Show the Speak button on responses" in source
     assert "ONLY speak on/off" not in source
 
     _validate_tts_timeout(300)

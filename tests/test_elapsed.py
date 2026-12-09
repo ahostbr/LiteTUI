@@ -107,6 +107,9 @@ def test_set_result_settles_took():
         def _update_display(self):
             pass  # needs a live Textual app; not what we are testing here
 
+        def _trace_compact(self, _stage):
+            pass  # the compact-render trace; not what we are testing here
+
         def set_expanded(self, value):
             self.expanded = value
 
@@ -117,6 +120,9 @@ def test_set_result_settles_took():
             self._ok = True
             self._t0 = time.monotonic() - 2.0  # pretend the call started 2s ago
             self._took = None
+            # The user expanded it: set_result keeps the fold state (the auto-fold
+            # needs the real widget's super().set_expanded; not what we are testing).
+            self._explicit_expansion = True
 
     m = _TM()
     assert m._took is None, "no figure before the result lands"

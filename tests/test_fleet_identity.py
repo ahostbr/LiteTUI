@@ -201,6 +201,13 @@ async def test_registered_monitor_keeps_polling_and_heartbeat_after_identity_syn
             return True
 
     app.seat = FakeSeat()
+
+    async def _owned_registration():
+        # An owned app registers through _register_owned_startup, not seat.register;
+        # the registry is not this arm's subject, the poll loop after it is.
+        return app.seat.register()
+
+    app._register_owned_startup = _owned_registration
     app._resumed_seat_name = None
     app._update_header = lambda: None
     app._system = lambda text: None

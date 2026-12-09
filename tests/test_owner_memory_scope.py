@@ -161,7 +161,9 @@ def test_the_agent_home_files_stay_self_store_beside_an_owner_dir(tmp_path, owne
 
 def test_host_authorization_dir_comes_from_the_app_not_args():
     from litetui.app import LiteTUI
-    source = inspect.getsource(LiteTUI._authorize_action)
+    # The evaluation moved from _authorize_action into _policy_decision, which it calls.
+    assert 'self._policy_decision(' in inspect.getsource(LiteTUI._authorize_action)
+    source = inspect.getsource(LiteTUI._policy_decision)
     assert 'active_owner_memory_dir=getattr(self, \'_owner_memory_dir\', None)' in source
     assert "args.get('active_owner_memory_dir'" not in source
 

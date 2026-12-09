@@ -91,6 +91,11 @@ EXPECTED_EVENTS = {
     "tool_stream_capture_refused",
     "tool_stream_capture_stopped",
 }
+KNOWN_COMPUTED = [
+    ("app.py", "'task.' + task.state"),
+    ("permission_judge.py", "EVENT"),
+    ("prefix_persist.py", "f'slot_persist.{event}'"),
+]
 PROHIBITED = {
     "prompt",
     "body",
@@ -199,13 +204,18 @@ def test_exactly_the_approved_producers_exist_and_no_body_key_is_present() -> No
     # above sees the CALL; `events` never sees its names. Asserted here as a
     # known shape rather than left as a silent hole in a gate whose whole claim
     # is "exactly the approved producers exist".
-    dynamic = [
-        call for call in calls
+    dynamic = sorted(
+        (getattr(call, "_file", "?"), ast.unparse(call.args[0]))
+        for call in calls
         if call.args and not isinstance(call.args[0], ast.Constant)
-    ]
-    assert len(dynamic) == 1, (
-        "a second computed event name appeared; this gate can only count them, "
-        "not name them, so each one needs a behavioural arm of its own"
+    )
+    # Each computed name is listed with its adding commit and has a behavioural arm below:
+    #   app.py "task." + task.state             b541181/T499  (task.done / failed / killed)
+    #   permission_judge.py EVENT               f472d13e      test_permission_judge_event_is_one_constant
+    #   prefix_persist.py f"slot_persist.{e}"   69034040      test_slot_persist_events_are_a_closed_family
+    assert dynamic == KNOWN_COMPUTED, (
+        "a computed event name appeared or moved; this gate can only count them, "
+        "not name them, so each one needs a behavioural arm of its own: " + repr(dynamic)
     )
     for call in calls:
         keys = {kw.arg for kw in call.keywords}
@@ -301,3 +311,29 @@ def test_swallowed_plugin_error_records_owner_and_type_only(monkeypatch) -> None
         )
     ]
     assert "private observer body" not in repr(seen)
+
+
+def test_permission_judge_event_is_one_constant() -> None:
+    """permission_judge records `EVENT`, a module constant: one fixed name."""
+    from litetui import permission_judge
+
+    assert permission_judge.EVENT == "permission_judge_observation"
+
+
+def test_slot_persist_events_are_a_closed_family(monkeypatch) -> None:
+    """prefix_persist._log records f"slot_persist.{event}"; every caller passes a literal,
+    so the family is enumerable from the source, and the record carries the name it was given."""
+    from litetui import prefix_persist
+
+    src = Path(prefix_persist.__file__).read_text(encoding="utf-8")
+    log_calls = [
+        node for node in ast.walk(ast.parse(src))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_log"
+    ]
+    assert log_calls, "prefix_persist no longer calls _log; update KNOWN_COMPUTED"
+    assert all(call.args and isinstance(call.args[0], ast.Constant) for call in log_calls), (
+        "a _log call passes a computed event; the slot_persist family is no longer enumerable")
+    seen = []
+    monkeypatch.setattr(runtime_log, "record", lambda event, **kw: seen.append((event, kw)))
+    prefix_persist._log("saved", "probe")
+    assert seen == [("slot_persist.saved", {"detail": "probe", "site": "prefix_persist"})]

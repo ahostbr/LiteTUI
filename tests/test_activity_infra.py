@@ -124,8 +124,10 @@ def test_exclusion_is_by_identity_not_equality():
 
 # ── store + modal remain blockers (unchanged by the infra work) ───────────────
 def test_busy_store_still_blocks_even_with_idle_workers():
+    # A BUSY store is a loading/replaying one; store.pending is only staging of an
+    # unmaterialised conversation and is not activity (plugin_reload_activity, step 2).
     w = _worker(group="cron")
-    snap = _snap(_app([w], idle=[w], pending=True))
+    snap = _snap(_app([w], idle=[w], loading=True))
     assert snap.turn_active is True and snap.management_active is True
 
 

@@ -122,10 +122,13 @@ def _born_store(name="probe"):
     would be a second, un-restored redirect of a module global that 48 sites
     read.
     """
+    from _owned_seat import conversation_id, owned_session
+    from litetui import paths
     from litetui.conversation import ConversationRepository
 
-    store = ConversationRepository()
-    store.stage(name)
+    # Staging and writing a conversation need an owned agent (e52007fe).
+    store = ConversationRepository(agent_session=owned_session(paths.data_root()))
+    store.stage(conversation_id(name))
     store.convo_dir.mkdir(parents=True, exist_ok=True)
     store.pending = False  # born, the way app.py does it at materialisation
     return store

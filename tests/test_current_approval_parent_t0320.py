@@ -59,7 +59,15 @@ def arm(tmp_path, monkeypatch):
         if argv[0] == "send":
             argv = [argv[0], argv[1], Path(argv[3]).read_text(encoding="utf-8"), *argv[4:]]
         calls.append(argv)
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
+        stdout = ""
+        if argv[0] == "register" and app.seat._agent_session is not None:
+            # Owned registration needs the registry's exact identity receipt (harness._register_as).
+            import os
+            a = app.seat._agent_session.authority
+            stdout = "Folder-owned identity: " + json.dumps(
+                {"agent_id": a.agent_id, "name": a.name, "backend": a.backend, "model": a.model,
+                 "thinking_level": a.thinking_level, "session_pid": os.getpid()})
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
 
     # Capture the external transport only: Seat.send and the approval door are real.
     monkeypatch.setattr(harness, "_cli", cli)

@@ -60,11 +60,14 @@ def test_ninfer_is_not_a_visible_backend_off_a_5090(monkeypatch):
     assert "ninfer" in [n for n, _ in llm_backend.visible_backends()]
 
 
-def test_a_copied_ninfer_setting_boots_lm_studio_off_a_5090(monkeypatch):
+def test_a_copied_ninfer_setting_is_refused_off_a_5090_without_a_fallback(monkeypatch):
+    # f857c62c: refuse unsupported NInfer selection without changing backend
+    # (it used to boot LM Studio silently and rewrite the setting).
     monkeypatch.setattr(gpu_gate, "is_rtx_5090", lambda: False)
     s = replace(Settings(), backend="ninfer")
-    backend = llm_backend._make_backend(s)
-    assert backend.name == "lmstudio" and s.backend == "lmstudio"
+    with pytest.raises(llm_backend.BackendError, match="no fallback"):
+        llm_backend._make_backend(s)
+    assert s.backend == "ninfer"
 
 
 def test_the_backend_door_refuses_ninfer_by_name_off_a_5090(monkeypatch):

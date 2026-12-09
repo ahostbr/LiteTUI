@@ -80,20 +80,28 @@ def control_external_effects(app=None, *, real_effects=()):
         _OBSERVER_APPS.append(app)
 
 
-def owned_app(*args, real_effects=(), **kwargs):
-    """Construct a real owned app; real_effects opts observer subjects out."""
+def owned_app(*args, real_effects=(), app_class=None, **kwargs):
+    """Construct a real owned app; real_effects opts observer subjects out.
+
+    `app_class` is a LiteTUI subclass a test needs (e.g. a capture driver); it
+    must pass **kwargs through to LiteTUI.__init__."""
     control_external_effects(real_effects=real_effects)
     from litetui import app as app_mod
     from litetui import paths, settings
     from litetui.agent_launch_context import ordinary
 
     # Like cli.py: a spawned launch's identity opens the owned home, then rides to the app.
+    # A spawned (explicit) home must be born with a model (create_fresh refuses an
+    # unchosen one unless the launch is ordinary); a test that names none gets one.
+    model = kwargs.get("initial_model")
+    if model is None and kwargs.get("spawn_identity") is not None:
+        model = settings.load().default_model or "fixture-model"
     session = ordinary(paths.data_root(), settings.load(), notice=lambda _text: None,
                        spawned_identity=kwargs.get("spawn_identity"),
-                       backend=kwargs.get("initial_backend"), model=kwargs.get("initial_model"),
+                       backend=kwargs.get("initial_backend"), model=model,
                        thinking_level=kwargs.get("initial_thinking"))
     _OPEN.append(session)
-    app = app_mod.LiteTUI(*args, agent_session=session, **kwargs)
+    app = (app_class or app_mod.LiteTUI)(*args, agent_session=session, **kwargs)
     _APPS.append(app)
     _OBSERVER_APPS.append(app)
     return app
@@ -106,7 +114,8 @@ def release_all() -> None:
             while _APPS:
                 app = _APPS.pop()
                 store = getattr(app, "store", None)
-                if store is not None:
+                # A test may swap the store for a double; only a real one holds a lease.
+                if callable(getattr(store, "release", None)):
                     store.release()
         finally:
             _SESSIONS.clear()

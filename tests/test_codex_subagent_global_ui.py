@@ -9,15 +9,19 @@ from textual.widgets import Input, Select, Switch
 from litetui.settings_screen import SettingsBody, SettingsScreen
 from litetui.settings_service import SettingChange, SettingsService
 from litetui.subagent_routing import resolve_route
+from _owned_seat import conversation_id, owned_session
+
+# Conversation settings are written through an owned agent (e52007fe); its folders are UUIDs.
+ONE, TWO = conversation_id('one'), conversation_id('two')
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('backend', ['codex', 'lmstudio', 'claude'])
 async def test_global_route_controls_save_and_reset_without_touching_overrides(tmp_path, backend):
-    service = SettingsService(tmp_path)
-    snap = service.create_conversation('one')
-    service.save_patch('one', [SettingChange('subagent_route_override', {'backend': 'codex', 'model': 'child'}, 'conversation')], snap.revisions)
-    snapshot = service.snapshot('one')
+    service = SettingsService(tmp_path, agent_session=owned_session(tmp_path))
+    snap = service.create_conversation(ONE)
+    service.save_patch(ONE, [SettingChange('subagent_route_override', {'backend': 'codex', 'model': 'child'}, 'conversation')], snap.revisions)
+    snapshot = service.snapshot(ONE)
 
     class Host(App):
         model_id = 'parent'
@@ -30,14 +34,14 @@ async def test_global_route_controls_save_and_reset_without_touching_overrides(t
                                            **({'app_server': object()} if backend == 'codex' else {}))
             self.push_screen(SettingsScreen(
                 snapshot.effective, ['parent', 'child'], [], [], True,
-                snapshot_provider=lambda: service.snapshot('one'),
-                save_patch=lambda changes, revisions: service.save_patch('one', changes, revisions),
+                snapshot_provider=lambda: service.snapshot(ONE),
+                save_patch=lambda changes, revisions: service.save_patch(ONE, changes, revisions),
             ))
 
     host = Host()
     host.settings = snapshot.effective
     host._settings_service = service
-    host.convo_dir = tmp_path / '.convos' / 'one'
+    host.convo_dir = service._paths(ONE)['conversation'].parent
     async with host.run_test() as pilot:
         await pilot.pause()
         body = host.screen.query_one(SettingsBody)
@@ -49,11 +53,11 @@ async def test_global_route_controls_save_and_reset_without_touching_overrides(t
         body.query_one('#subagent-route-model', Input).value = 'free-model'
         body.action_save()
         await pilot.pause()
-        assert service.snapshot('two').saved.subagent_route == {'backend': 'free', 'model': 'free-model'}
+        assert service.snapshot(TWO).saved.subagent_route == {'backend': 'free', 'model': 'free-model'}
         assert resolve_route(host) == {'backend': 'codex', 'model': 'child'}
 
     # An explicit reset is a change to an established route, including a null.
-    result = service.save_patch('one', [SettingChange('subagent_route', None, 'device')], service.snapshot('one').revisions)
+    result = service.save_patch(ONE, [SettingChange('subagent_route', None, 'device')], service.snapshot(ONE).revisions)
     assert result.fully_saved
-    assert service.snapshot('two').saved.subagent_route is None
+    assert service.snapshot(TWO).saved.subagent_route is None
     assert resolve_route(host) == {'backend': 'codex', 'model': 'child'}

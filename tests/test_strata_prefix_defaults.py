@@ -167,18 +167,22 @@ from pathlib import Path
 root = Path(sys.argv[1]); template_path = sys.argv[2]
 sys.path.insert(0, str(root))
 from serve.frontend import ChatTemplate
-tree = ast.parse((root / "serve" / "server.py").read_text(encoding="utf-8"))
 keep = []
-for node in tree.body:
-    if isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("EFFORT_TURN", "EFFORT_TEXT") for t in node.targets):
-        keep.append(node)
-    if isinstance(node, ast.ClassDef):
-        keep += [f for f in node.body if isinstance(f, ast.FunctionDef) and f.name == "render_prompt"]
+# The constants moved to serve/server_parts/base.py when server.py was split; read both.
+for src in (root / "serve" / "server_parts" / "base.py", root / "serve" / "server.py"):
+    if not src.is_file():
+        continue
+    for node in ast.parse(src.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("EFFORT_TURN", "EFFORT_TEXT") for t in node.targets):
+            keep.append(node)
+        if isinstance(node, ast.ClassDef) and src.name == "server.py":
+            keep += [f for f in node.body if isinstance(f, ast.FunctionDef) and f.name == "render_prompt"]
 names = {}
 exec(compile(ast.Module(body=keep, type_ignores=[]), "server.py", "exec"), names)
 class Svc:
     template = ChatTemplate(template_path)
     render_prompt = names["render_prompt"]
+    hy4 = inkling = False      # render_prompt's Hy4 / Inkling dialect branches; this is the default engine
 system = {"role": "system", "content": "You are LiteTUI. " + "Project rules. " * 200}
 tools = [{"type": "function", "function": {"name": "read_file", "description": "Read a file",
           "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]

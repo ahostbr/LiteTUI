@@ -42,27 +42,45 @@ def test_override_persist_restart_resume(tmp_path):
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ, PYTHONPATH=str(root / "src"), PYTHONUTF8="1",
                LITETUI_DATA_ROOT=str(tmp_path))
+    # Conversation writes need an owned agent (e52007fe): the create step opens one
+    # on the overridden root, the way a launch does, and prints where it wrote.
     create = """
+import uuid
 from litetui import paths, settings
+from litetui.agent_launch_context import ordinary
 from litetui.conversation import ConversationRepository
 s = settings.Settings()
 s.seat_name = 'isolated-seat'
 settings.save(s)
-p = paths.CONVO_DIR / 'probe' / 'convo.jsonl'
-r = ConversationRepository()
-r.adopt(p, 'probe')
-r.record_msg({'role':'user', 'content':'survives restart'})
+session = ordinary(paths.data_root(), settings.load(), notice=lambda _t: None)
+try:
+    r = ConversationRepository(agent_session=session)
+    r.stage(str(uuid.uuid5(uuid.NAMESPACE_URL, 'litetui-test-conversation:probe')))
+    r.convo_dir.mkdir(parents=True, exist_ok=True)
+    r.pending = False
+    r.record_msg({'role':'user', 'content':'survives restart'})
+    print(r.convo_path)
+    r.release()
+finally:
+    session.release()
 """
     resume = """
+import sys
+from pathlib import Path
 from litetui import paths, settings
 from litetui.conversation import ConversationRepository
 assert settings.load().seat_name == 'isolated-seat'
-assert ConversationRepository.read(paths.CONVO_DIR / 'probe' / 'convo.jsonl')[1] == [
-    {'role':'user','content':'survives restart'}]
+p = Path(sys.argv[1])
+assert p.resolve().is_relative_to(paths.data_root().resolve()), (p, paths.data_root())
+assert ConversationRepository.read(p)[1] == [{'role':'user','content':'survives restart'}]
 """
-    for code in (create, resume):
-        subprocess.run([sys.executable, "-c", code], env=env, cwd=tmp_path,
-                       capture_output=True, text=True, timeout=15, check=True)
+    made = subprocess.run([sys.executable, "-c", create], env=env, cwd=tmp_path,
+                          capture_output=True, text=True, timeout=15)
+    assert made.returncode == 0, made.stderr
+    convo = made.stdout.strip().splitlines()[-1]
+    done = subprocess.run([sys.executable, "-c", resume, convo], env=env, cwd=tmp_path,
+                          capture_output=True, text=True, timeout=15)
+    assert done.returncode == 0, done.stderr
 
 
 def test_runtime_log_default_follows_override(tmp_path, monkeypatch):

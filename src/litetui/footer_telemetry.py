@@ -28,11 +28,12 @@ def _gpu() -> tuple[float | None, float | None]:
     if not executable:
         return None, None
     try:
-        result = subprocess.run(
+        from litetui import ttyguard
+        result = ttyguard.run(
             [executable, "--query-gpu=utilization.gpu,memory.used,memory.total",
-             "--format=csv,noheader,nounits"], capture_output=True, text=True,
-            timeout=2, check=True,
+             "--format=csv,noheader,nounits"], timeout=2,
         )
+        result.check_returncode()  # was check=True
         first = result.stdout.splitlines()[0].split(",")
         gpu, used, total = (float(value.strip()) for value in first[:3])
         return gpu, 100 * used / total if total > 0 else None

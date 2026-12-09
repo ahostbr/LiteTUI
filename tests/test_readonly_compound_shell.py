@@ -94,6 +94,10 @@ WRITES = [
     ("jobs.json", "git status; echo [] > jobs.json"),
     ("jobs.json", "git -C {root} checkout -- jobs.json; git -C {root} status"),
     ("jobs.json", _BRIEF + "; Set-Content {root}/jobs.json $brief"),
+    # Only a LITERAL @'...'@ assignment is data: an expandable body stays scanned (fail closed)...
+    ("jobs.json", "$b=@\"\nrun $(Remove-Item {root}/jobs.json)\n\"@; git status"),
+    # ...and the .NET call the call-path recognition exists for is still a write.
+    ("jobs.json", "git status; [IO.File]::WriteAllText('{root}/jobs.json','[]')"),
     ("settings.json", "git -C C:/ExampleProjects/RepoA diff; Set-Content {root}/settings.json '{{}}'"),
     ("settings.json", "git -C {root} log -1 -- settings.json; git -C {root} commit -m x"),
     ("settings.json", _BRIEF + "; Add-Content settings.json $brief"),
