@@ -114,10 +114,11 @@ async def test_reader_scrolled_up_is_never_folded_under(monkeypatch) -> None:
     app = _app()
     async with app.run_test(size=(100, 14)) as pilot:
         first = await _card(app, pilot, "\n".join(f"line {i}" for i in range(40)), model="m1")
+        # The follow lock is now explicit (the autoscroll control; _still_following is
+        # gone): a reader who stops following releases it BEFORE more output arrives.
+        monkeypatch.setattr(app.settings, "autoscroll", False)
+        app._next_follow_generation()
         await _card(app, pilot, "\n".join(f"line {i}" for i in range(40)), model="m2")
-
-        # The reader has wheeled up: not following any more.
-        monkeypatch.setattr(type(app), "_still_following", lambda self, log: False)
         app._scroll_down()
         await pilot.pause()
         await pilot.pause()
@@ -129,8 +130,10 @@ async def test_autoscroll_disabled_never_folds(monkeypatch) -> None:
     app = _app()
     async with app.run_test(size=(100, 14)) as pilot:
         first = await _card(app, pilot, "\n".join(f"line {i}" for i in range(40)), model="m1")
-        await _card(app, pilot, "\n".join(f"line {i}" for i in range(40)), model="m2")
+        # Off before the next card: the fold rides the follow scroll, so with
+        # autoscroll off the arriving card must not fold the one above it.
         monkeypatch.setattr(app.settings, "autoscroll", False)
+        await _card(app, pilot, "\n".join(f"line {i}" for i in range(40)), model="m2")
         app._scroll_down()
         await pilot.pause()
         await pilot.pause()

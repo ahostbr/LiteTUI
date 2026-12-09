@@ -73,7 +73,10 @@ def test_choice_survives_conversation_reopen(tmp_path, choice, restored):
     from test_convo_settings import _App, _dir
 
     from litetui import settings as st
-    a = _App(st.Settings(), _dir(tmp_path), backend_name="llamacpp")
+    from _owned_seat import owned_session  # conversation writes need an owned agent (e52007fe)
+    session = owned_session(tmp_path)
+    a = _App(st.Settings(), _dir(tmp_path, owned_session=session), backend_name="llamacpp",
+             owned_session=session)
     a._adopt_convo_settings(born=True)
     set_thinking(a, choice)
     a._adopt_convo_settings(born=False)
