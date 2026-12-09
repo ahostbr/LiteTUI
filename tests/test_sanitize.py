@@ -61,7 +61,12 @@ chk("string-identical", clean3 == text)
 chk("byte-identical (utf-8)", clean3.encode("utf-8") == text.encode("utf-8"))
 
 print("\n=== reset re-asserts Textual's mouse modes, off then on ===")
-buf = io.StringIO()
+class _Tty(io.StringIO):
+    def isatty(self) -> bool:  # reset_terminal_modes writes only to a terminal
+        return True
+
+
+buf = _Tty()
 real = sys.__stdout__
 sys.__stdout__ = buf
 try:
@@ -72,6 +77,14 @@ written = buf.getvalue()
 chk("writes the off sequences first", written.startswith(sanitize._MOUSE_OFF))
 chk("...then the on sequences (final state is Textual's)", written.endswith(sanitize._MOUSE_ON))
 chk("exactly the mode set, nothing else", written == sanitize._MOUSE_OFF + sanitize._MOUSE_ON)
+
+pipe = io.StringIO()
+sys.__stdout__ = pipe
+try:
+    sanitize.reset_terminal_modes()
+finally:
+    sys.__stdout__ = real
+chk("a redirected stdout (not a tty) gets nothing", pipe.getvalue() == "")
 
 
 # ── the same checks, as a pytest arm (T700) ─────────────────────────────

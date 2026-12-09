@@ -105,7 +105,12 @@ async def test_real_shutdown_begins_close_before_first_await():
         name = "llama"                 # not codex -> backend stop is skipped anyway
         _admission_session = session
 
+    async def _release_owned_storage():
+        # _shutdown's finally releases owned storage (e52007fe); nothing owned here.
+        pass
+
     app = SimpleNamespace(
+        _release_owned_storage=_release_owned_storage,
         _gui_quitting=False,
         backend=_Backend(),
         _admission_sessions=[(_Backend(), session)],
