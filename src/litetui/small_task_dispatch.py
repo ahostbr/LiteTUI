@@ -123,8 +123,8 @@ class Request:
 
 
 def _git(cwd, *args):
-    result = subprocess.run(['git', '-C', str(cwd), *args], capture_output=True,
-                            encoding='utf-8', errors='strict', timeout=15, check=False)
+    from litetui import ttyguard
+    result = ttyguard.run(['git', '-C', str(cwd), *args], encoding='utf-8', errors='strict', timeout=15)
     if result.returncode:
         raise Unavailable('Git isolation/receipt verification unavailable')
     return result.stdout.strip()

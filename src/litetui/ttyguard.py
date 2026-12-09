@@ -63,11 +63,14 @@ def _repair_terminal() -> None:
 
 
 def run(cmd, *, timeout=DEFAULT_TIMEOUT_S, stdin=subprocess.DEVNULL,
-        cwd=None, env=None, shell=False) -> "subprocess.CompletedProcess":
+        cwd=None, env=None, shell=False, encoding=None,
+        errors="replace") -> "subprocess.CompletedProcess":
     """Spawn a short-lived child under the envelope. See module docstring.
 
     `cmd` is an argv list (or a string when shell=True). Output is always
-    captured and decoded with errors="replace". Raises
+    captured and decoded with errors="replace" unless a caller that must fail
+    on a bad byte (a git receipt check) asks for "strict"; `encoding` names the
+    child's codec when it is not the locale's (codex prints UTF-8 JSON). Raises
     subprocess.TimeoutExpired on timeout — the caller owns what a timeout
     means (tool_bash returns the partial output); the terminal repair still
     runs, because the child was still real.
@@ -79,7 +82,8 @@ def run(cmd, *, timeout=DEFAULT_TIMEOUT_S, stdin=subprocess.DEVNULL,
             stdin=stdin,
             capture_output=True,
             text=True,
-            errors="replace",
+            encoding=encoding,
+            errors=errors,
             timeout=timeout,
             cwd=cwd,
             env=env,
