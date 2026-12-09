@@ -52,6 +52,8 @@ def _registered_parent(a, parent):
 
 def _seat(spawner=SPAWNER, *, agent_launched=False, rpc=False, host=False):
     a = owned_app()
+    a.settings.tool_policy_profile = INTERACTIVE
+    a._active_tool_profile = INTERACTIVE
     # The relay's audit is fail-closed (c047ffa3, "verify repository audit
     # readiness"): create() records the request into the conversation store
     # BEFORE anyone is asked, and persistence_ready needs BOTH a materialised
@@ -60,10 +62,14 @@ def _seat(spawner=SPAWNER, *, agent_launched=False, rpc=False, host=False):
     # with no conversation the index is None and the audit raises). t0495's
     # ready() is the same two-line pattern; without it every arm here dies
     # 'audit-error' before a single message is sent.
+    # 🔴 ORDER MATTERS — t0495 IMPORTS THIS FIXTURE: materialising before the
+    # profile lines above would birth the conversation settings from the
+    # GLOBAL default (autonomous), and chosen_tool_profile then resolves to
+    # that instead of the fixture's INTERACTIVE — flipping seat ceilings in
+    # every importer's tests (measured: t0495's extra0 relayed instead of
+    # refusing at the level check).
     a._materialise_convo()
     a._append({"role": "user", "content": "relay fixture: give the audit a message to bind to"})
-    a.settings.tool_policy_profile = INTERACTIVE
-    a._active_tool_profile = INTERACTIVE
     a._spawned_seat = bool(spawner)
     a._owner_seat = False
     a._spawner_id = spawner
