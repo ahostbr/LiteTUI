@@ -316,6 +316,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        # Recorded first: a failed assert below only drops the connection.
+        with open(sys.argv[0] + '.request.json', 'w', encoding='utf-8') as seen:
+            json.dump({k: v for k, v in request.items() if k != 'messages'}, seen)
         assert request['model'] == 'fixture'
         assert request['reasoning_effort'] == 'none'
         assert request['max_tokens'] == 32
@@ -407,7 +410,9 @@ cli.main()
         'workspace': str(tmp_path), 'thinking_level': 'off', 'launch': {
             'base_url': f'http://127.0.0.1:{port}/v1', 'server_mode': 'start',
             'server_command': [sys.executable, str(script), '{port}'],
-            'context_length': 4096, 'max_tokens': 32, 'timeout': 30}},
+            # The child's own system prompt is ~4.1k tokens (measured 2026-12-08), so a
+            # 4096 window trips the context guard before any request is sent.
+            'context_length': 32768, 'max_tokens': 32, 'timeout': 30}},
         parent_profile='autonomous', depth=0)
     # T1049 (Owner's clause 2a): a child is never autonomous; an autonomous parent
     # delegates interactive, and the child's handshake reports exactly that.
@@ -418,7 +423,7 @@ cli.main()
                                           data_root=root, supported_levels=['off'])
         assert ready['backend'] == 'custom'
         assert ready['tool_profile'] == 'interactive'
-        assert ready['context_length'] == 4096
+        assert ready['context_length'] == 32768
         registrations = [json.loads(line) for line in registration_log.read_text(encoding='utf-8').splitlines()]
         accepted = [row for row in registrations if row['allowed']]
         assert len(accepted) == 1

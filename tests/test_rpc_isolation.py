@@ -61,7 +61,9 @@ def test_scripts_only_uses_classifier_without_pytest(monkeypatch):
     import run_all
     calls = []
     monkeypatch.setattr(run_all.sys, "argv", ["run_all.py", "--scripts-only"])
-    monkeypatch.setattr(run_all, "classify", lambda: ([Path("test_py.py")], [Path("script_a.py"), Path("script_b.py")]))
+    # main() takes its inventory from explicit_inventory() (b421ae66), not classify().
+    monkeypatch.setattr(run_all, "explicit_inventory",
+                        lambda: ([Path("test_py.py")], [Path("script_a.py"), Path("script_b.py")]))
     monkeypatch.setattr(run_all.subprocess, "run", lambda args, **kwargs:
                         calls.append(args) or SimpleNamespace(returncode=0))
     assert run_all.main() == 0
