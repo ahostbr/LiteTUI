@@ -11771,14 +11771,21 @@ class LiteTUI(App):
                     stream = await model_transport.for_app(self).create(
                         purpose="compaction", **slice_kwargs)
                     slice_out = ""
+                    first_chunk_s = None
                     async for chunk in stream:
+                        if first_chunk_s is None:
+                            first_chunk_s = time.perf_counter() - slice_started
                         if not chunk.choices:
                             continue
                         delta = chunk.choices[0].delta
                         if getattr(delta, "content", None):
                             slice_out += delta.content
                     slice_out = slice_out.strip()
+                    # record_round reads first_chunk_s and tools_s unconditionally
+                    # (widgets.py); a slice timing missing them died here as a
+                    # KeyError dressed up as server speech (2026-12-09, live).
                     timing = {"round": si, "model_s": time.perf_counter() - slice_started,
+                              "first_chunk_s": first_chunk_s, "tools_s": 0.0,
                               "slice": si, "of": len(slices)}
                     rounds.append(timing)
                     card.record_round(timing)
@@ -12097,9 +12104,17 @@ class LiteTUI(App):
             said = _plain_backend_error(e, self.backend)
             if said.startswith("Something went wrong talking to the model server"):
                 # The generic sentence hides what the server said; a compaction refusal
-                # is exactly when the server's own words are the useful part.
+                # is exactly when the server's own words are the useful part. But only
+                # when the words ARE the server's: provenance decides attribution. A
+                # local KeyError used to be dressed up as server speech ("The server
+                # said: 'first_chunk_s'", 2026-12-09 live), sending the seat after an
+                # engine that was never involved.
                 detail = _detail_sentence(e)
-                said = f"{said} The server said: {detail}" if detail else said
+                if getattr(e, "status_code", None) is not None or getattr(e, "body", None) is not None:
+                    said = f"{said} The server said: {detail}" if detail else said
+                else:
+                    said = (f"Compaction died locally, not at the server — "
+                            f"{type(e).__name__}: {e}")
             self._system(
                 f"Compact failed — conversation unchanged.\n"
                 f"{said}"
