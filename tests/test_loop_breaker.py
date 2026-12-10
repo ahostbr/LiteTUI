@@ -168,7 +168,9 @@ def test_execute_tool_wires_all_three_hooks():
     calling them (T135-class wiring regression)."""
     import inspect
 
-    src = inspect.getsource(LiteTUI._execute_tool)
+    # _execute_tool is the honey-token wrapper; the door body is _execute_tool_door.
+    assert "_execute_tool_door" in inspect.getsource(LiteTUI._execute_tool)
+    src = inspect.getsource(LiteTUI._execute_tool_door)
     assert "_loop_refusal" in src
     assert "_loop_record" in src
     assert "_loop_warn" in src

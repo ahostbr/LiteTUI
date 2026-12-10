@@ -3771,6 +3771,24 @@ class LiteTUI(App):
             del hist[: len(hist) - 12]
 
     async def _execute_tool(self, name: str, args: dict, *, hooks_enabled=True) -> tuple[str, bool]:
+        """Honey-token tripwire around the door: a planted fake secret in the arguments refuses the
+        call; one in the result replaces it, so the model never reads the value. No store = no-op."""
+        from litetui import honeytoken
+        try:
+            args_text = json.dumps(args, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            args_text = str(args)
+        if honeytoken.count_hits(args_text):
+            honeytoken.alarm(f"{name} arguments")
+            return honeytoken.BLOCK_MESSAGE, False
+        # Called through the class so test doubles that borrow _execute_tool still reach the door.
+        result, ok = await LiteTUI._execute_tool_door(self, name, args, hooks_enabled=hooks_enabled)
+        if honeytoken.count_hits(result if isinstance(result, str) else str(result)):
+            honeytoken.alarm(f"{name} result")
+            return honeytoken.BLOCK_MESSAGE, False
+        return result, ok
+
+    async def _execute_tool_door(self, name: str, args: dict, *, hooks_enabled=True) -> tuple[str, bool]:
         """The one host authorization door before any tool side effect."""
         from litetui.tool_events import external_lifecycle
         if not external_lifecycle():
