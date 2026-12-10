@@ -1391,6 +1391,12 @@ class ContextFooter(Footer):
 
     def _on_resize_for_compact(self) -> None:
         """Refit status to the actual first-row region, not a guessed screen width."""
+        if not self.display:
+            # Hidden inside LiteSuite (litesuite_footer): LiteSuite's row lays the
+            # status out itself, so no budget from a zero-width footer.
+            self.app._footer_available_width = None
+            self.call_after_refresh(self.app._refresh_ctx_label)
+            return
         try:
             hints = self.query_one(".compact-footer-hints")
             reserved = hints.region.width if hints.display else 0

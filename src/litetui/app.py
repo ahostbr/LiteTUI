@@ -145,6 +145,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.text import Text
 from litetui import cron as cron_mod
+from litetui import litesuite_footer
 from litetui import turnstats
 
 
@@ -2086,7 +2087,12 @@ class LiteTUI(App):
         yield self._skill_ac
         from litetui.input_controls import PromptBox
         yield PromptBox()
-        yield ContextFooter()
+        footer = ContextFooter()
+        # Inside LiteSuite the status moves to LiteSuite's own terminal footer
+        # (Ryan 2026-12-10); see _publish_litesuite_footer.
+        if litesuite_footer.hosted():
+            footer.display = False
+        yield footer
 
     def _apply_compact_profile(self) -> None:
         width = self.size.width
@@ -2636,6 +2642,8 @@ class LiteTUI(App):
             raise asyncio.CancelledError
 
     async def on_unmount(self) -> None:
+        # LiteSuite's footer row must not keep showing this session after it exits.
+        self._publish_litesuite_footer(clear=True)
         try:
             local_rpc = getattr(self, '_local_rpc', None)
             if local_rpc is not None:
@@ -7268,6 +7276,44 @@ class LiteTUI(App):
                 f"{value:,}/{self.ctx_max:,}", discrete=True,
             )
 
+    def _publish_litesuite_footer(self, clear: bool = False) -> None:
+        """Send the footer's two rows to LiteSuite's terminal footer (OSC 1337).
+
+        Only inside LiteSuite (litesuite_footer.hosted), only when it changed, and
+        an empty value on exit so LiteSuite's row stops showing a dead session.
+        """
+        if not litesuite_footer.hosted():
+            return
+        payload = None
+        if not clear:
+            meters_on = bool(self.settings.footer_task_manager)
+            second = Text()
+            second.append_text(self.permission_label_text)
+            if second.plain:
+                second.append("  ·  ", "#5c6370")
+            second.append("meters:on" if meters_on else "meters:off", "#c0caf5")
+            second.append_text(self.footer_meters_text)
+            payload = {
+                "v": 1,
+                "lines": [
+                    litesuite_footer.runs(self.ctx_label_text, self.console),
+                    litesuite_footer.runs(second, self.console),
+                ],
+                "version": ContextFooter.VERSION_TEXT,
+            }
+        seq = litesuite_footer.sequence(payload)
+        if seq == getattr(self, "_litesuite_footer_last", None):
+            return
+        driver = getattr(self, "_driver", None)
+        if driver is None:
+            return
+        try:
+            driver.write(seq)
+            driver.flush()
+        except Exception:
+            return
+        self._litesuite_footer_last = seq
+
     def _refresh_ctx_label(self) -> None:
         # query_one would raise TooManyMatches if a recompose ever left two
         # behind; update every match instead so a transient duplicate is
@@ -7282,6 +7328,7 @@ class LiteTUI(App):
             return
         if not labels:
             return  # footer not composed yet; it reads the value when it composes
+        self._publish_litesuite_footer()
         for label in labels:
             text = (self.permission_label_text if label.has_class("permission-label")
                     else self.footer_meters_text if label.has_class("footer-meters")
