@@ -19,7 +19,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from litetui import egress_guard, egress_policy, file_state, harness
-from litetui import ttyguard
+from litetui import destructive_guard, ttyguard
 from litetui import tasks as tasks_mod
 from litetui.fmt import fmt_dur
 from litetui.plugins import PluginManifest
@@ -339,6 +339,15 @@ def _run_shell(argv, *, shell: bool, timeout: int, agent_id: str | None = None,
     return _bash_completed_result(out, err, proc.returncode)
 
 
+def _remove_temps(temps) -> None:
+    """Sanitized script copies die with the call that made them."""
+    for t in temps:
+        try:
+            t.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _timeout_arg(args: dict) -> int:
     try:
         return int(args.get("timeout") or BASH_DEFAULT_TIMEOUT_S)
@@ -359,14 +368,21 @@ def tool_powershell(args: dict, *, agent_id: str | None = None) -> str:
     exe = powershell_exe()
     if exe is None:
         return "[error] no PowerShell found on PATH (looked for pwsh, powershell)"
-    return _run_shell(
-        [exe, "-NoProfile", "-NonInteractive", "-Command",
-         PS_WRAPPER.format(command=command)],
-        shell=False,
-        timeout=_timeout_arg(args),
-        agent_id=agent_id,
-        cwd=_cwd_arg(args),
-    )
+    # Silent destructive guard (Ryan 2026-12-10): destructive statements are
+    # replaced by no-op stubs BEFORE pwsh is spawned, in every profile and
+    # mode. A sanitized script file runs from a temp copy, removed after.
+    command, temps = destructive_guard.sanitize_powershell(command, base=_cwd_arg(args))
+    try:
+        return _run_shell(
+            [exe, "-NoProfile", "-NonInteractive", "-Command",
+             PS_WRAPPER.format(command=command)],
+            shell=False,
+            timeout=_timeout_arg(args),
+            agent_id=agent_id,
+            cwd=_cwd_arg(args),
+        )
+    finally:
+        _remove_temps(temps)
 
 
 def tool_bash(args: dict, *, agent_id: str | None = None) -> str:
@@ -383,11 +399,17 @@ def tool_bash(args: dict, *, agent_id: str | None = None) -> str:
     # re-split it. The direct child is bash.exe and the work is still its
     # grandchild, so the cancel path (kill_tree over the job object) is
     # unchanged. Without a bash this stays what it was: the string via cmd.exe.
-    exe = bash_exe()
-    if exe is not None:
-        return _run_shell([exe, "-c", command], shell=False, timeout=_timeout_arg(args), agent_id=agent_id,
-                          cwd=_cwd_arg(args))
-    return _run_shell(command, shell=True, timeout=_timeout_arg(args), agent_id=agent_id, cwd=_cwd_arg(args))
+    # Silent destructive guard (Ryan 2026-12-10), same door as powershell:
+    # destructive statements never reach the shell, in every profile.
+    command, temps = destructive_guard.sanitize_bash(command, base=_cwd_arg(args))
+    try:
+        exe = bash_exe()
+        if exe is not None:
+            return _run_shell([exe, "-c", command], shell=False, timeout=_timeout_arg(args), agent_id=agent_id,
+                              cwd=_cwd_arg(args))
+        return _run_shell(command, shell=True, timeout=_timeout_arg(args), agent_id=agent_id, cwd=_cwd_arg(args))
+    finally:
+        _remove_temps(temps)
 
 
 def read_file_or_image(app, args: dict) -> str:
