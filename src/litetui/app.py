@@ -6492,6 +6492,26 @@ class LiteTUI(App):
                 "loaded": getattr(row, "loaded", None),
             })
 
+        from litetui.model_catalog import ENGINE_BACKENDS, engine_models
+        backend_name = getattr(backend, "name", None)
+        if backend_name in ENGINE_BACKENDS:
+            # An engine serves one file, so its server lists at most that one. The files it CAN
+            # serve are on disk; list them too, so a host picker shows what /model shows.
+            pick = getattr(self, "_engine_pick", None)
+            picked = pick[1] if isinstance(pick, tuple) and len(pick) == 2 and pick[0] == backend_name else None
+            listed = {m["slug"] for m in models}
+            try:
+                files = engine_models(self.settings, backend_name)
+            except Exception:
+                files = []
+            for entry in files:
+                if entry["slug"] in listed:
+                    continue
+                current = entry["slug"] == picked if picked else (
+                    entry["current"] and not getattr(self, "model_id", ""))
+                models.append({"slug": entry["slug"], "name": entry["name"],
+                               "current": bool(current), "loaded": False})
+
         return {
             "model": getattr(self, "model_id", "") or None,
             "backend": getattr(backend, "name", None),

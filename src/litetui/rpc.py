@@ -297,10 +297,10 @@ def _dispatch(app: LiteTUI, cmd: dict[str, Any]) -> None:
     elif cmd_type == "list_models":
         _respond(cmd_id, ok=True, result=app._rpc_model_state()["models"])
     elif cmd_type == "set_model":
-        from litetui.plugins.model_switch import switch_model
+        from litetui.plugins.model_switch import pick_engine_model, switch_model
 
         slug = str(cmd.get("slug") or "")
-        if switch_model(app, slug):
+        if switch_model(app, slug) or pick_engine_model(app, slug):
             _respond(cmd_id, ok=True, result=app._rpc_model_state())
         else:
             _respond(cmd_id, ok=False, error=f"model not available: {slug}")

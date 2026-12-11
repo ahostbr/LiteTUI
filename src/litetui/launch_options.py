@@ -113,6 +113,14 @@ class LaunchOptions:
             if backend == 'custom':
                 raise ValueError('Use --server-command JSON for a custom executable and its arguments')
             values['llama_executable' if backend == 'llamacpp' else 'ninfer_executable'] = self.server_executable
+        if model and not self.model_path and backend in ('ninfer', 'strata', 'xolotl', 'basalt'):
+            # `--model <name>` on an engine CHOOSES its model file, as /model does: the engine
+            # serves one file per process, so the name selects which one the next start serves.
+            # Nothing starts here. A name that matches no file leaves the saved choice alone.
+            from litetui.model_catalog import config_field, resolve_engine_model
+            path = resolve_engine_model(settings, backend, model)
+            if path is not None:
+                values[config_field(backend)] = str(path)
         if self.model_path:
             if backend in ('ninfer', 'strata', 'xolotl', 'basalt'):
                 if self.server_mode != 'start':

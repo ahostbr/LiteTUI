@@ -178,6 +178,38 @@ def _record_engine_pick(app, model: str) -> None:
     _refresh_header(app)
 
 
+def pick_engine_model(app, slug: str) -> bool:
+    """A host's pick of an engine model (NInfer, Strata, Xolotl, Basalt) that the engine is not
+    serving: choose the file the next start serves, exactly as /model's engine picker does, without
+    its context question (the saved context for that model applies). Nothing starts here; the next
+    send starts the engine (T1311). False when the backend is not an engine or no file has `slug`."""
+    import dataclasses
+
+    from litetui.model_catalog import ENGINE_BACKENDS, config_field, resolve_engine_model
+
+    backend = getattr(getattr(app, "backend", None), "name", "")
+    if backend not in ENGINE_BACKENDS:
+        return False
+    path = resolve_engine_model(app.settings, backend, slug)
+    if path is None:
+        return False
+    candidate = dataclasses.replace(app.settings, **{config_field(backend): str(path)})
+    if getattr(app, "convo_dir", None) is None:
+        app.settings = candidate            # instance-only until a conversation exists
+        if callable(getattr(app.backend, "set_settings", None)):
+            app.backend.set_settings(candidate)
+    else:
+        app._on_settings_saved(candidate)
+        result = getattr(app, "_settings_save_result", None)
+        if result is not None and any(not p.saved for p in result.persistence):
+            return False
+    _record_engine_pick(app, path.stem.removeprefix("strata-"))
+    emit = getattr(app, "_rpc_emit_model_state", None)
+    if callable(emit):
+        emit()
+    return True
+
+
 def _typed_row(app, rows, typed: str | None, label: str) -> str | None:
     """The row whose model name is `typed` (case-insensitive), or None. A name that matches no row is
     said, and the picker opens instead (the /load rule: a typo shows the choice, it does not fail)."""

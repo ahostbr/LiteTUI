@@ -38,6 +38,11 @@ def main() -> None:
         capabilities_main(sys.argv[2:])
         return
 
+    if sys.argv[1:2] == ["--list-models"]:
+        from litetui.model_catalog import main as list_models_main
+        list_models_main(sys.argv[2:])
+        return
+
     parser = argparse.ArgumentParser(
         prog="litetui",
         description="LiteTUI — a terminal interface for local LLMs",
