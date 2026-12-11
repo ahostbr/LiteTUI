@@ -92,6 +92,10 @@ PLUGIN_LOAD_ORDER: tuple[str, ...] = (
     # Appended LAST so no existing tool's relative offer order moves: T1461
     # gpu_job — one GPU command behind an always-ask human door.
     "litetui.plugins.gpu_job_plugin",
+    # Also last, after gpu_job: Ryan 2026-12-10 — the `delete` tool, the ONE
+    # sanctioned removal path behind an always-ask human door, once the shell
+    # tools silently strip destructive commands (destructive_guard).
+    "litetui.plugins.delete_plugin",
 )
 
 # Module-level criticality, for failures that happen BEFORE a manifest exists

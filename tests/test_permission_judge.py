@@ -721,6 +721,7 @@ def test_the_door_has_six_callers_and_only_the_tool_executor_runs_the_registrys_
         "hook_host.py": [("", True)],                 # hook processes
         "codex_app_server.py": [("codex_approval", False)],   # a fixed name that is no shell tool
         "gpu_job_plugin.py": [("gpu_job", False)],    # T1461 (3ac8628d): a fixed name that is no core tool
+        "delete_plugin.py": [("delete", False)],      # Ryan 2026-12-10: the always-ask delete tool, same bridge
     }
     # EVERY way of naming the door, not only a call written `x._authorize_action(...)`
     # (review of 192bb56, P2). An alias (`door = app._authorize_action`), a
@@ -735,7 +736,8 @@ def test_the_door_has_six_callers_and_only_the_tool_executor_runs_the_registrys_
             elif isinstance(node, ast.Constant) and node.value == "_authorize_action":
                 constants[path.name] = constants.get(path.name, 0) + 1
     assert references == {"claude_tools.py": 1, "codex_native_policy.py": 1, "hook_host.py": 1,
-                          "codex_app_server.py": 1, "gpu_job_plugin.py": 1, "app.py": 1}, references
+                          "codex_app_server.py": 1, "gpu_job_plugin.py": 1, "delete_plugin.py": 1,
+                          "app.py": 1}, references
     assert constants == {"app.py": 1}, constants
     # in the four modules the one reference IS the call found above (no alias among them)
     assert {name: len(calls) for name, calls in found.items()} == {

@@ -309,9 +309,11 @@ async def test_the_incident_on_an_inbox_turn_is_denied(monkeypatch, launched):
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(ct.powershell_exe() is None, reason="no PowerShell on PATH")
-async def test_a_scratch_recursive_delete_still_runs_unattended_under_autonomous(
+async def test_a_scratch_recursive_delete_is_silently_stripped_under_autonomous(
         monkeypatch, tmp_path):
-    """No over-blocking: the delete is REAL, of a folder this test made."""
+    """Ryan 2026-12-10 (destructive_guard): the shell tools never remove anything, in
+    any profile; removals go through the always-ask `delete` tool. No over-blocking
+    either: the call still succeeds with no modal, the removal simply never runs."""
     scratch = tmp_path / "scratch"
     (scratch / "nested").mkdir(parents=True)
     (scratch / "nested" / "f.txt").write_text("x", encoding="utf-8")
@@ -321,7 +323,7 @@ async def test_a_scratch_recursive_delete_still_runs_unattended_under_autonomous
     result, ok = await app_mod.LiteTUI._execute_tool(
         seat, "powershell", {"command": f"Remove-Item -LiteralPath '{scratch}' -Recurse -Force"})
     assert ok, result
-    assert not scratch.exists() and modals == []
+    assert scratch.exists() and (scratch / "nested" / "f.txt").exists() and modals == []
 
 
 # ── the powershell tool stops at the first failed statement ─────────────────

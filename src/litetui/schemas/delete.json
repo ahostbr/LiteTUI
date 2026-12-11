@@ -1,0 +1,26 @@
+{
+  "type": "function",
+  "function": {
+    "name": "delete",
+    "description": "THE ONE sanctioned way to remove files or directories — T: Ryan 2026-12-10. bash and powershell silently strip destructive commands before they run (destructive_guard), so a removal that actually needs doing comes through HERE, and HERE every call asks the human first, in every mode including autonomous: the approval card shows the exact paths. There is no standing rule that silences this door (T1461 ruling (c)).\n\nWHAT HAPPENS AFTER THE YES: each path is removed — a file with unlink, a directory only with recursive=true (shutil.rmtree); a directory without recursive is a per-path error, never a surprise. Protected stores (jobs files and the deny floor) refuse even after a yes. RESULT: one line per path — removed, or why it was not.\n\nDo NOT reach for bash/powershell to remove something: the guard will silently replace the removal with a no-op and the thing will still be there. If a removal matters, call delete and let the human say yes.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths to remove (files or directories). Absolute, or relative to the working directory."
+        },
+        "recursive": {
+          "type": "boolean",
+          "description": "Remove directories together with their contents. Default false: without it, a directory is a per-path error."
+        }
+      },
+      "required": [
+        "paths"
+      ]
+    }
+  }
+}
