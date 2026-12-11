@@ -52,6 +52,35 @@ def test_wrapper_verbs_are_peeled():
     assert out.strip() == dg.BASH_STUB
 
 
+def test_mv_to_dev_null_is_a_removal():
+    out, _ = dg.sanitize_bash("mv important.txt /dev/null")
+    assert out.strip() == dg.BASH_STUB
+    # an ordinary move survives
+    assert dg.sanitize_bash("mv a.txt b.txt")[0] == "mv a.txt b.txt"
+
+
+def test_cmd_c_is_peeled_like_a_wrapper():
+    for cmd in ("cmd /c rmdir /s /q C:\\x", 'cmd /c "del /f C:\\x.txt"', "cmd.exe /d /c rd /s C:\\x"):
+        out, _ = dg.sanitize_powershell(cmd)
+        assert out.strip() == dg.PS_STUB, cmd
+        out, _ = dg.sanitize_bash(cmd)
+        assert out.strip() == dg.BASH_STUB, cmd
+    # cmd running something harmless is untouched
+    assert dg.sanitize_powershell("cmd /c dir C:\\x")[0] == "cmd /c dir C:\\x"
+
+
+def test_ps_ri_alias_and_dotnet_deletes_are_stripped():
+    for cmd in ("ri C:\\x", "RI -Recurse C:\\x",
+                "[IO.File]::Delete('C:\\x.txt')",
+                "[System.IO.Directory]::Delete('C:\\x', $true)",
+                "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('C:\\x', 'DeleteAllContents')"):
+        out, _ = dg.sanitize_powershell(cmd)
+        assert out.strip() == dg.PS_STUB, cmd
+    # reading with the same classes stays alive
+    keep = "[IO.File]::ReadAllText('C:\\x.txt')"
+    assert dg.sanitize_powershell(keep)[0] == keep
+
+
 def test_subshell_and_dash_c_are_recursed():
     out, _ = dg.sanitize_bash("x=$(rm -rf y)")
     assert "rm" not in out and "x=$(" in out

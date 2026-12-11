@@ -51,12 +51,15 @@ _MAX_SCRIPT_DEPTH = 2
 #: pipeline segment, since `|` splits statements), after peeling wrappers.
 _HEAD_VERBS = re.compile(
     r"^(?:rm|rmdir|unlink|shred|srm|wipefs|mkfs(?:\.\w+)?|fdisk|parted|sdelete|"
-    r"diskpart|dd|truncate|del|erase|rd|Clear-RecycleBin|Remove-Item|Remove-"
+    r"diskpart|dd|truncate|del|erase|rd|ri|Clear-RecycleBin|Remove-Item|Remove-"
     r"ItemProperty|Clear-Content|Format-Volume|Format-Partition)$",
     re.IGNORECASE,
 )
 _PEEL = re.compile(
-    r"^(?:sudo|nohup|env|time|command|xargs|start(?:-process)?|&&|;|\|)$",
+    # `cmd /c rmdir /s /q x` from either shell: cmd and its switches are
+    # wrappers like sudo, so the head is the verb cmd runs.
+    r"^(?:sudo|nohup|env|time|command|xargs|start(?:-process)?|cmd(?:\.exe)?|/[cdkqs]|"
+    r"&&|;|\|)$",
     re.IGNORECASE,
 )
 
@@ -66,7 +69,13 @@ _DESTRUCTIVE_ANYWHERE = re.compile(
     r"git\s+clean\b(?=[^|;&]*\s-[A-Za-z]*[fxd])|git\s+reset\s+--hard\b|find\b[^|;&]*-delete\b|"
     r"find\b[^|;&]*-exec\s+(?:rm|unlink)\b|>\s*/dev/(?:sd[a-z]|nvme\d+|hd[a-z]|disk\d)|"
     r"os\.(?:remove|unlink|rmdir)\s*\(|shutil\.rmtree\s*\(|"
-    r"fs\.(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\s*\(",
+    r"fs\.(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\s*\(|"
+    # .NET deletes from powershell: [IO.File]::Delete(...), [System.IO.Directory]::Delete(...),
+    # and the VisualBasic FileSystem helpers.
+    r"\[\s*(?:System\.)?IO\.(?:File|Directory)\s*\]::Delete\s*\(|"
+    r"FileIO\.FileSystem\s*\]::Delete(?:File|Directory)\s*\(|"
+    # `mv x /dev/null` destroys x as surely as rm does.
+    r"\bmv\b[^|;&\n]*\s/dev/null\b",
     re.IGNORECASE,
 )
 
@@ -313,7 +322,12 @@ def _head_word(raw: str) -> str:
     idx = 0
     while idx < len(wds) and _PEEL.match(wds[idx]):
         idx += 1
-    return wds[idx] if idx < len(wds) else ""
+    if idx >= len(wds):
+        return ""
+    # A quoted payload after a wrapper (`cmd /c "rmdir /s /q x"`) is one word;
+    # its own first token is what runs.
+    parts = wds[idx].split()
+    return parts[0] if parts else ""
 
 
 def _is_destructive(masked: str, raw: str) -> bool:
