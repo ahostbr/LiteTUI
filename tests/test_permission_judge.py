@@ -742,11 +742,15 @@ def test_the_door_has_six_callers_and_only_the_tool_executor_runs_the_registrys_
     # in the four modules the one reference IS the call found above (no alias among them)
     assert {name: len(calls) for name, calls in found.items()} == {
         name: count for name, count in references.items() if name != "app.py"}
-    # the fifth: _execute_tool reaches the door through a local name, with a profile only
+    # the fifth: _execute_tool (the honey-token wrapper, a62791af) hands every call to
+    # _execute_tool_door, which reaches the door through a local name, with a profile only
     source = (SRC / "app.py").read_text(encoding="utf-8")
     app_tree = ast.parse(source)
+    wrapper = next(node for node in ast.walk(app_tree)
+                   if isinstance(node, ast.AsyncFunctionDef) and node.name == "_execute_tool")
+    assert "await LiteTUI._execute_tool_door(self, name, args" in ast.unparse(wrapper)
     executor = next(node for node in ast.walk(app_tree)
-                    if isinstance(node, ast.AsyncFunctionDef) and node.name == "_execute_tool")
+                    if isinstance(node, ast.AsyncFunctionDef) and node.name == "_execute_tool_door")
     named = [node.lineno for node in ast.walk(app_tree)
              if isinstance(node, ast.Constant) and node.value == "_authorize_action"]
     assert len(named) == 1 and executor.lineno < named[0] <= executor.end_lineno
