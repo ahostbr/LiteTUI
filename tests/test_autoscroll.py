@@ -234,9 +234,17 @@ def _thinking_block(scroll):
     there is present here the moment it exists. Only `text` and `scroll` are
     swapped, because those are the view objects these arms exist to fake.
     """
-    tb = app_mod.ThinkingBlock()
+    # append() now coalesces paints behind a timer (2026-12-11 freeze fix,
+    # test_thinking_throttle.py); these arms test the paint's FOLLOW decision,
+    # so the timer fires at once and the block counts as mounted. A subclass,
+    # so the real class is not patched for every other test in the process.
+    class _Attached(app_mod.ThinkingBlock):
+        is_attached = True
+
+    tb = _Attached()
     tb.text = FakeText()
     tb.scroll = scroll
+    tb.set_timer = lambda delay, fn: fn()
     return tb
 
 

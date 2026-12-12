@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, fields as fields_of
 from functools import partial
 from litetui.fmt import fmt_dur
+from litetui.stream_sink import COST_FACTOR, MIN_INTERVAL
 from litetui.version import __version__
 from litetui.textfmt import (  # noqa: F401  (re-exported for existing callers)
     TOOL_NAME_DEFAULT,
@@ -466,6 +467,10 @@ class ThinkingBlock(Vertical):
         self._explicit_expansion = False
         self.text = Static("", id="thinking-text")
         self.scroll = VerticalScroll(self.text, classes="thinking-body")
+        # Repaint throttle (Ryan 2026-12-11 freeze): one paint per interval,
+        # sized like StreamSink's, instead of one full rebuild per delta.
+        self._paint_timer = None
+        self._paint_cost = 0.0
 
     def compose(self) -> ComposeResult:
         yield ThinkingHeader()
@@ -530,9 +535,27 @@ class ThinkingBlock(Vertical):
             self._set_header(self._frozen_text(self._marker))
 
     def append(self, token: str) -> None:
+        """Record a delta and schedule ONE paint; deltas before it fold in.
+
+        🔴 THE 2026-12-11 FREEZE. This used to rebuild the whole Rich Text
+        (`reasoning_text`, a regex over the full buffer) and request a scroll
+        on EVERY delta: a 25K-delta think cost 25K rebuilds of a growing
+        string, so the loop was still draining long after the engine finished
+        (pilot: 25,000 paints, 40 s). The interval mirrors StreamSink's: never
+        faster than MIN_INTERVAL, and COST_FACTOR x the last paint's cost.
+        """
         self._buffer += token
         self._toks += 1
         self._chars += len(token)
+        if self._paint_timer is None:
+            delay = max(MIN_INTERVAL, COST_FACTOR * self._paint_cost)
+            self._paint_timer = self.set_timer(delay, self._paint)
+
+    def _paint(self) -> None:
+        self._paint_timer = None
+        if not self.is_attached:
+            return
+        started = time.perf_counter()
         if self._compact:
             self.repaint_header(None)
         # This never scrolled the VerticalScroll it owns, so the trace grew
@@ -548,8 +571,12 @@ class ThinkingBlock(Vertical):
             # After the refresh: the scroll extent does not grow until the
             # new content has been re-measured.
             self.call_after_refresh(self.scroll.scroll_end, animate=False)
+        self._paint_cost = time.perf_counter() - started
 
     def finalize(self) -> None:
+        if self._paint_timer is not None:
+            self._paint_timer.stop()
+            self._paint_timer = None
         self.text.content = reasoning_text(self._buffer)
 
     @property
