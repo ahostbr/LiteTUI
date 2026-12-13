@@ -1351,6 +1351,13 @@ class SettingsBody(Widget):
                             "of weights on the card.",
                             placeholder="blank = 700",
                         )
+                        yield from self._switch_row(
+                            "basalt_vram_elastic", "Basalt: lend VRAM without a restart (vram-elastic)",
+                            "On: /engine vram N keeps N MiB free for the UE editor or an agent while "
+                            "Basalt runs (slower replies), /engine vram full takes the card back. It "
+                            "turns the shared KV pool off, so one conversation at a time unless "
+                            "'conversations at once' says more. Applies on the next /engine start.",
+                        )
                         yield from self._text_row(
                             "basalt_expert_cache", "Basalt: expert cache size (expert-cache)",
                             "Experts kept in VRAM: auto fills the card down to the VRAM reserve, a "

@@ -325,6 +325,9 @@ class Settings:
     #: The load options that matter (basalt_engine.run_config); blank leaves Basalt's default.
     basalt_kv: str | None = None
     basalt_vram_reserve_mib: int | None = None
+    #: Basalt's vram-elastic: the expert cache in segments so `/engine vram N` lends VRAM to other
+    #: programs (UE editor, an agent) without a restart. Costs the KV pool (basalt_engine.run_config).
+    basalt_vram_elastic: bool = False
     basalt_expert_cache: str | None = None
     basalt_conversation_cache_mib: int | None = None
     basalt_spec: int | None = None

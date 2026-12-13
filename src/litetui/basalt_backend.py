@@ -70,6 +70,48 @@ class BasaltBackend(StrataBackend):
     def empty_state_hint(self) -> str:
         return "/model to pick a Basalt pack, then /engine start"
 
+    # -- lending VRAM (Ryan 2026-12-12: "cap the vram on basalt for when i want to use the agent
+    #    and the ue5 editor") ------------------------------------------------------------------
+
+    def lend_vram(self, reserve_mib: int | None) -> str:
+        """`POST /v1/vram {"reserve_mib": N}`: keep N MiB free for other programs; None = the start's
+        reserve (the whole card back). Blocking, call it in a thread. Needs a start with
+        basalt_vram_elastic on (Basalt resizes the expert cache in segments between requests)."""
+        import json
+        import urllib.error
+        import urllib.request
+
+        body = json.dumps({"reserve_mib": reserve_mib}).encode()
+        req = urllib.request.Request(f"{self.host()}/v1/vram", data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "LiteTUI"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                status, raw = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            status, raw = e.code, e.read()
+        except Exception:  # noqa: BLE001 - refused or timed out: nothing usable answered
+            return f"No {self.label} server is answering at {self.host()} — /engine start first."
+        try:
+            said = json.loads(raw or b"{}")
+        except ValueError:
+            said = {}
+        said = said if isinstance(said, dict) else {}
+        what = "the whole card back" if reserve_mib is None else f"{reserve_mib:,} MiB kept free"
+        if status == 200 and said.get("status") == "asleep":
+            return f"Basalt is asleep; {what} applies when it wakes."
+        if status == 200:
+            return f"Basalt VRAM: {what} (expert cache resized; replies are slower while VRAM is lent)."
+        if status == 202:
+            return f"Basalt VRAM: {what} — queued, applies when the running request finishes."
+        if status in (404, 405, 501):
+            return "This Basalt server has no /v1/vram (an older build) — update Basalt."
+        err = said.get("error")
+        reason = err.get("message") if isinstance(err, dict) else (err or said.get("reason") or said or "no reason given")
+        if not getattr(self._settings, "basalt_vram_elastic", False):
+            return (f"Basalt refused the resize ({status}: {reason}). Lending VRAM needs Settings > Basalt > "
+                    "'Lend VRAM without a restart' on, then /engine restart.")
+        return f"Basalt refused the resize ({status}: {reason})."
+
     # -- capabilities ------------------------------------------------------------
 
     def image_input_off_note(self, settings=None) -> str | None:

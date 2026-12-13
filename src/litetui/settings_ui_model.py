@@ -174,6 +174,7 @@ FIELD_DESCRIPTIONS = {
     "basalt_max_context": "Context tokens Basalt is started with; blank is 131,072. Up to 262,144.",
     "basalt_kv": "How the KV cache is stored: fp16, int8, q4_0 or k8v4. Blank is int8 above 8,192 tokens of context (always int8 for Inkling 2, which also takes fp8).",
     "basalt_vram_reserve_mib": "VRAM Basalt leaves free for other programs; the expert cache gets the rest. Blank is Basalt's 700.",
+    "basalt_vram_elastic": "On: /engine vram N lends N MiB to other programs without a restart; /engine vram full takes it back. One conversation at a time unless set.",
     "basalt_expert_cache": "Experts kept in VRAM: auto fills the card down to the VRAM reserve, a number fixes the count. Smaller = less VRAM, slower replies.",
     "basalt_max_running": "Conversations Basalt runs and keeps on the card at once (max-running, 1-64); blank is 4, as LM Studio. Fewer = less VRAM, no parallel requests past the number.",
     "basalt_conversation_cache_mib": "RAM for parked conversations, so a side request does not cost the main one its cache. Blank is 8,192.",
@@ -433,7 +434,7 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "basalt", "Basalt", "basalt-load", "Load options",
         "What a Basalt start is given. Blank leaves Basalt's own default; everything applies on the next engine start.",
-        ("basalt_kv", "basalt_vram_reserve_mib", "basalt_expert_cache", "basalt_max_running", "basalt_conversation_cache_mib", "basalt_spec", "basalt_vision", "basalt_extra_settings"),
+        ("basalt_kv", "basalt_vram_reserve_mib", "basalt_vram_elastic", "basalt_expert_cache", "basalt_max_running", "basalt_conversation_cache_mib", "basalt_spec", "basalt_vision", "basalt_extra_settings"),
         scope="device", keywords=("kv", "vram", "reserve", "expert cache", "conversation cache", "draft", "spec", "vision", "extra"),
     ),
     _section(

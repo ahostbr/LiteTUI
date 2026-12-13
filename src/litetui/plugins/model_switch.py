@@ -561,6 +561,33 @@ def _set_lanes(app, raw: str) -> str:
             + ninfer_engine.lanes_note(s, int(raw)))
 
 
+VRAM_USAGE = ("/engine vram N — keep N MiB of VRAM free for other programs (the UE editor, an agent); "
+              "/engine vram full — give Basalt the whole card back. Needs Settings > Basalt > "
+              "'Lend VRAM without a restart' on (then /engine restart once).")
+
+
+def _lend_vram(app, backend, raw: str) -> None:
+    """`/engine vram N|full` — Basalt's POST /v1/vram, off the loop (Ryan 2026-12-12: "cap the vram on
+    basalt for when i want to use the agent and the ue5 editor ... obv it will be slower")."""
+    import asyncio
+
+    from litetui import basalt_engine
+
+    word = raw.strip().lower().replace(",", "")
+    if word in ("full", "all", "off", "reset", "none"):
+        reserve = None
+    elif word.isdigit() and int(word) >= basalt_engine.VRAM_RESERVE_FLOOR_MIB:
+        reserve = int(word)
+    else:
+        app.system_message(VRAM_USAGE)
+        return
+
+    async def _go() -> None:
+        app.system_message(await asyncio.to_thread(backend.lend_vram, reserve))
+
+    app.run_worker(_go(), exclusive=False, name="basalt-vram")
+
+
 def _cmd_engine(app, name: str, arg: str) -> None:
     """/engine start [N]|stop|restart|status|lanes N — the NInfer, Strata or Xolotl process LiteTUI may own."""
     backend = app.backend
@@ -619,9 +646,17 @@ def _cmd_engine(app, name: str, arg: str) -> None:
     if verb in ("lanes", "concurrency") and is_ninfer:
         app.system_message(_set_lanes(app, rest[0] if rest else ""))
         return
+    if verb == "vram" and getattr(backend, "name", "") == "basalt":
+        _lend_vram(app, backend, rest[0] if rest else "")
+        return
     if verb != "start":
-        app.system_message("/engine start [lanes] | stop | restart | status | lanes N" if is_ninfer
-                           else "/engine start | stop | restart | status")
+        if is_ninfer:
+            usage = "/engine start [lanes] | stop | restart | status | lanes N"
+        elif getattr(backend, "name", "") == "basalt":
+            usage = "/engine start | stop | restart | status | vram N|full"
+        else:
+            usage = "/engine start | stop | restart | status"
+        app.system_message(usage)
         return
     if rest and is_ninfer:
         # `/engine start 4` — set the lanes, then start with them.

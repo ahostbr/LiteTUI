@@ -164,6 +164,18 @@ def test_every_load_option_lands_under_basalts_own_key(tmp_path):
     assert eng.run_config(settings, pack, 8091)["models"][0]["expert-cache"] == "auto"
 
 
+def test_lending_vram_turns_on_vram_elastic_with_one_slot_unless_chosen(tmp_path):
+    """Ryan 2026-12-12: cap Basalt's VRAM while the UE editor and an agent run. vram-elastic drops the
+    KV pool, so every slot holds its whole context: one slot unless basalt_max_running says more."""
+    settings, (pack,) = _install(tmp_path, "m")
+    assert "vram-elastic" not in eng.run_config(settings, pack, 8091)["models"][0]
+    settings.basalt_vram_elastic = True
+    entry = eng.run_config(settings, pack, 8091)["models"][0]
+    assert entry["vram-elastic"] is True and entry["max-running"] == 1
+    settings.basalt_max_running = 3
+    assert eng.run_config(settings, pack, 8091)["models"][0]["max-running"] == 3
+
+
 def test_a_packs_launch_json_sets_that_model_only_and_the_free_text_field_still_wins(tmp_path):
     """Ektome's pack runs its MTP drafter (`<pack>.launch.json`); the stock pack beside it is untouched."""
     settings, (ektome, stock) = _install(tmp_path, "Ektome-Qwen4-35B-A3B-NVFP4", "Qwen4-35B-A3B-NVFP4")

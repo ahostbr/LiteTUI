@@ -60,8 +60,11 @@ def server():
             self._send(200 if body else 404, body or {})
 
         def do_POST(self):
-            self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            if self.path == "/v1/unload":
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if self.path == "/v1/vram":
+                state.setdefault("vram", []).append(json.loads(raw or b"{}"))
+                self._send(*state.get("vram_reply", (200, {"status": "ok"})))
+            elif self.path == "/v1/unload":
                 state["unloads"] += 1
                 state["loaded"] = False
                 self._send(200, {"status": "unloaded"})
@@ -109,7 +112,7 @@ def test_every_table_that_names_the_local_engines_names_basalt():
     assert "basalt" in subagent_local.LOADS_ON_REQUEST
     assert "basalt" in Settings().prefix_cache_backends
     fields = [name for name in SETTING_SPECS if name.startswith("basalt_")]
-    assert len(fields) == 13          # 12 + basalt_max_running (2026-12-05)
+    assert len(fields) == 14          # 12 + basalt_max_running (2026-12-05) + basalt_vram_elastic (2026-12-12)
     for name in fields:
         spec = SETTING_SPECS[name]
         if name == "basalt_host":      # where to connect: per conversation, applied by a reconnect
@@ -170,6 +173,22 @@ def test_the_card_is_freed_and_taken_back_through_the_servers_own_switch(server)
     assert rec == {"identifier": MODEL, "context": 150000, "parallel": 1, "status": "idle", "queued": 0}
     assert backend.seat_suspend(rec) is None and server["unloads"] == 1 and backend.loaded_models() == []
     assert backend.seat_resume(rec) is None and backend.loaded_models() == [MODEL]
+
+
+def test_lending_vram_posts_the_reserve_and_says_what_the_server_answered(server):
+    """Ryan 2026-12-12: "cap the vram on basalt for when i want to use the agent and the ue5 editor"."""
+    backend = _backend(server["host"], basalt_vram_elastic=True)
+    assert "10,240 MiB kept free" in backend.lend_vram(10240)
+    assert "the whole card back" in backend.lend_vram(None)
+    assert server["vram"] == [{"reserve_mib": 10240}, {"reserve_mib": None}]
+    server["vram_reply"] = (202, {"status": "pending"})
+    assert "queued" in backend.lend_vram(4096)
+    server["vram_reply"] = (200, {"status": "asleep"})
+    assert "applies when it wakes" in backend.lend_vram(4096)
+    server["vram_reply"] = (400, {"error": {"message": "vram-elastic is off"}})
+    refused = _backend(server["host"]).lend_vram(4096)
+    assert "vram-elastic is off" in refused and "/engine restart" in refused
+    assert "/engine start first" in _backend("http://127.0.0.1:9").lend_vram(4096)
 
 
 def test_start_goes_through_the_shared_lifecycle_and_the_basalt_launcher(monkeypatch, server):

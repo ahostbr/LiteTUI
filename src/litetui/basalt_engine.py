@@ -459,6 +459,14 @@ def run_config(settings, pack: Path, port: int) -> dict:
     reserve = getattr(settings, "basalt_vram_reserve_mib", None)
     if reserve is not None:
         model["vram-reserve-mib"] = reserve
+    elastic = bool(getattr(settings, "basalt_vram_elastic", False))
+    if elastic:
+        # Ryan 2026-12-12: "cap the vram on basalt for when i want to use the agent and the ue5
+        # editor". vram-elastic lets POST /v1/vram resize the expert cache between requests
+        # (docs/running.md "Lending VRAM"), but it switches the KV pool off: every running slot
+        # then holds its whole --max-context (docs/architecture/continuous.md), so one slot is
+        # the default here unless basalt_max_running says otherwise.
+        model["vram-elastic"] = True
     cache = str(getattr(settings, "basalt_expert_cache", "") or "").strip()
     if cache:
         model["expert-cache"] = cache if cache == "auto" else int(cache)
@@ -468,7 +476,7 @@ def run_config(settings, pack: Path, port: int) -> dict:
     if spec is not None:
         model["spec"] = spec
     running = getattr(settings, "basalt_max_running", None)
-    model["max-running"] = DEFAULT_MAX_RUNNING if running is None else running
+    model["max-running"] = (1 if elastic else DEFAULT_MAX_RUNNING) if running is None else running
     vision = effective_vision(settings, pack)
     if vision:
         model["vision"] = vision
