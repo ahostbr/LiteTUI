@@ -38,6 +38,11 @@ def main() -> None:
         capabilities_main(sys.argv[2:])
         return
 
+    if sys.argv[1:2] in (["--settings-schema"], ["--set-settings"]):
+        from litetui.settings_export import main as settings_export_main
+        settings_export_main(sys.argv[1:])
+        return
+
     if sys.argv[1:2] == ["--list-models"]:
         from litetui.model_catalog import main as list_models_main
         list_models_main(sys.argv[2:])
