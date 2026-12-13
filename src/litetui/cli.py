@@ -43,6 +43,11 @@ def main() -> None:
         settings_export_main(sys.argv[1:])
         return
 
+    if sys.argv[1:2] == ["--engine-status"]:
+        from litetui.engine_status_export import main as engine_status_main
+        engine_status_main(sys.argv[2:])
+        return
+
     if sys.argv[1:2] == ["--list-models"]:
         from litetui.model_catalog import main as list_models_main
         list_models_main(sys.argv[2:])
