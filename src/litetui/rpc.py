@@ -152,6 +152,8 @@ def _dispatch(app: LiteTUI, cmd: dict[str, Any]) -> None:
             _respond(cmd_id, ok=False, error=str(exc))
             return
         app._gui_next_operation_id = cmd_id
+        # A person's send in the host's chat box (LiteSuite marks it): engine_autostart.at_keyboard.
+        app._rpc_send_from_user = cmd.get("origin") == "user"
         try:
             if str(message).strip().startswith("/"):
                 _submit_slash_prompt(app, str(message))
@@ -159,6 +161,7 @@ def _dispatch(app: LiteTUI, cmd: dict[str, Any]) -> None:
                 app._submit_text(str(message), alt_chord=False, source="rpc")
         finally:
             app._gui_next_operation_id = None
+            app._rpc_send_from_user = False
         _respond(cmd_id, ok=True, result={"turn": "accepted"})
     elif cmd_type == "set":
         # T558-B. Authority and plan mode, mid-session, through the SAME setters

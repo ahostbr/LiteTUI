@@ -529,6 +529,58 @@ def test_a_headless_or_spawned_seat_never_starts_an_engine(box, monkeypatch, how
     assert app.sent == ["hello"]     # the ordinary path: the turn refuses in today's words
 
 
+# ── Ryan 2026-12-12, LiteChat: "its not loading the engine automatically when saying hello" ──
+
+def _litechat_app(box, monkeypatch, *, start, spawned=False):
+    app = _send_app(box, monkeypatch, start=start, rpc=True, spawned=spawned)
+    app.emitted = []
+    app._rpc_emit = app.emitted.append
+    app._rpc_send_from_user = True          # rpc._dispatch sets it for a prompt with origin "user"
+    return app
+
+
+def test_a_litechat_send_with_nothing_serving_starts_the_engine_and_sends_once_ready(box, monkeypatch):
+    starts = []
+    app = _litechat_app(box, monkeypatch, start=lambda settings, **k: starts.append(1) or _owned(5))
+    assert engine_autostart.should_hold(app, "rpc")
+    app._submit_text("hello", alt_chord=False, source="rpc")
+    assert app.sent == [] and len(app._pending_input) == 1
+    _run_workers(app)
+    assert starts == [1] and app.sent == ["hello"], (starts, app.sent)
+    assert not any(e.get("type") == "turn_end" for e in app.emitted)  # the real turn ends itself
+
+
+def test_a_failed_litechat_auto_start_ends_the_hosts_turn_with_the_reason(box, monkeypatch):
+    def start(settings, **kw):
+        raise BackendError("only 1024 MiB free on the GPU")
+
+    app = _litechat_app(box, monkeypatch, start=start)
+    app._submit_text("hello", alt_chord=False, source="rpc")
+    _run_workers(app)
+    ends = [e for e in app.emitted if e.get("type") == "turn_end"]
+    assert len(ends) == 1 and ends[0]["stopReason"] == "error" and "did not start" in ends[0]["error"]
+
+
+def test_a_spawned_seat_marked_as_a_user_send_still_never_starts_an_engine(box, monkeypatch):
+    starts = []
+    app = _litechat_app(box, monkeypatch, start=lambda *a, **k: starts.append(1), spawned=True)
+    assert not engine_autostart.should_hold(app, "rpc")
+
+
+def test_a_model_name_with_a_dead_engine_is_nothing_serving():
+    """LiteSuite starts its child with LITETUI_MODEL set, so model_id names a model the engine
+    is not serving; the engine's own health decides."""
+    state = {"health": None}
+    backend = SimpleNamespace(name="basalt", start_engine=lambda: None, host=lambda: "http://h",
+                              _health_state=lambda host: state["health"])
+    app = SimpleNamespace(backend=backend, model_id="Qwen4-35B-A3B-NVFP4")
+    assert engine_autostart.nothing_serving(app)
+    state["health"] = "loading"
+    assert engine_autostart.nothing_serving(app)
+    state["health"] = "loaded"
+    assert not engine_autostart.nothing_serving(app)
+
+
 
 # ── Prefix review cda5cb84: a send typed while a start the person asked for is loading ──
 

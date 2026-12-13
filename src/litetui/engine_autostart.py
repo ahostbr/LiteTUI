@@ -29,13 +29,43 @@ def nothing_serving(app) -> bool:
     session = getattr(app, "_agent_session", None)
     if session is not None and getattr(session.authority, "model", None) is None:
         return True
-    return not getattr(app, "model_id", "")
+    if not getattr(app, "model_id", ""):
+        return True
+    # A model NAME is not a served model: LiteSuite starts its child with the picked model
+    # (LITETUI_MODEL), so model_id is set while the engine is down — and "hello" went to a dead
+    # port and sat on Thinking (Ryan 2026-12-12). Ask the engine itself; a local refused
+    # connection answers in milliseconds.
+    health = getattr(backend, "_health_state", None)
+    host = getattr(backend, "host", None)
+    if callable(health) and callable(host):
+        try:
+            return health(host()) != "loaded"
+        except Exception:  # noqa: BLE001 - cannot tell: keep the old answer
+            return False
+    return False
 
 
 def at_keyboard(app, source: str) -> bool:
-    """Typed by a person into this window: not `--rpc`, not a spawned seat, not a resend."""
-    return (source == "typed" and not getattr(app, "_rpc", False)
-            and not getattr(app, "_spawned_marker", False))
+    """Typed by a person: into this window, or into the host's chat box (LiteSuite's LiteChat),
+    which marks its rpc `prompt` `origin: "user"`. Never a spawned seat, a consult child or a resend.
+
+    Ryan 2026-12-12, LiteChat on Basalt after "hello" sat on Thinking with no engine: *"its not
+    loading the engine automatically when saying hello"*; earlier the same day: *"Frontier chat
+    needs to directly load models for all backends going forward"* — his send in LiteChat is a
+    person asking, the same as a send typed here. An unmarked rpc prompt keeps the refusal."""
+    if getattr(app, "_spawned_marker", False):
+        return False
+    if source == "typed":
+        return not getattr(app, "_rpc", False)
+    return source == "rpc" and bool(getattr(app, "_rpc_send_from_user", False))
+
+
+def end_host_turn(app, held: list[dict], why: str) -> None:
+    """A held send from the host that will not go: end the host's open turn with the reason.
+    The host (LiteTuiAdapter) opened a turn for the prompt and waits for `turn_end`; without
+    this it shows Thinking forever (Ryan 2026-12-12)."""
+    if getattr(app, "_rpc", False) and any(item.get("source") == "rpc" for item in held):
+        app._rpc_emit({"type": "turn_end", "stopReason": "error", "error": why})
 
 
 def waiting(app) -> bool:
@@ -98,6 +128,7 @@ def decline(app, item: dict, words: str) -> None:
     """Say why nothing started, and give the message back."""
     app.system_message(words)
     give_back(app, [item], queued=False)
+    end_host_turn(app, [item], words)
 
 
 def begin(app) -> None:
@@ -122,6 +153,8 @@ def settle(app, backend) -> bool:
         app._flush_pending_input()
     else:
         give_back(app, held)
+        end_host_turn(app, held, f"The {getattr(backend, 'label', backend.name)} engine did not start, "
+                                 "so the message was not sent. /engine status says why.")
     return served
 
 
@@ -139,10 +172,14 @@ def hold(app, item: dict) -> None:
     backend = app.backend
     label = getattr(backend, "label", backend.name)
     if getattr(backend, "_starting", False):
-        app.system_message(f"A {label} start is already under way — your message sends once it has loaded.")
+        line = f"A {label} start is already under way — your message sends once it has loaded."
     else:
-        app.system_message(f"Nothing is serving on {backend.name} — starting {chosen(app)}. Your message "
-                           f"sends once {label} has loaded it; /engine stop cancels.")
+        line = (f"Nothing is serving on {backend.name} — starting {chosen(app)}. Your message "
+                f"sends once {label} has loaded it; /engine stop cancels.")
+    app.system_message(line)
+    if getattr(app, "_rpc", False) and item.get("source") == "rpc":
+        # The host shows "Thinking" for the whole load; say why inside it.
+        app._rpc_emit({"type": "reasoning_delta", "text": line + "\n"})
     app.run_worker(run(app, backend), exclusive=False, name="engine-autostart", exit_on_error=False)
 
 
