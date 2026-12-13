@@ -6437,6 +6437,8 @@ class LiteTUI(App):
     def _rpc_emit(self, data: dict) -> None:
         """Emit one JSON event on stdout (no-op outside --rpc)."""
         if data.get("type") == "turn_start":
+            # rpc._submit_slash_prompt: a slash command that started a real turn owns its turn_end.
+            self._rpc_turn_starts = getattr(self, "_rpc_turn_starts", 0) + 1
             self._now_turn_active_at = self._active_turn_started_at
             self._paint_now()
         if not self._rpc:

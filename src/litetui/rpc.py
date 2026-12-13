@@ -153,7 +153,10 @@ def _dispatch(app: LiteTUI, cmd: dict[str, Any]) -> None:
             return
         app._gui_next_operation_id = cmd_id
         try:
-            app._submit_text(str(message), alt_chord=False, source="rpc")
+            if str(message).strip().startswith("/"):
+                _submit_slash_prompt(app, str(message))
+            else:
+                app._submit_text(str(message), alt_chord=False, source="rpc")
         finally:
             app._gui_next_operation_id = None
         _respond(cmd_id, ok=True, result={"turn": "accepted"})
@@ -383,6 +386,63 @@ def _dispatch(app: LiteTUI, cmd: dict[str, Any]) -> None:
             _respond(cmd_id, ok=False, error=str(e))
     else:
         _respond(cmd_id, ok=False, error=f"unknown command: {cmd_type}")
+
+
+def _submit_slash_prompt(app: LiteTUI, message: str) -> None:
+    """Run a `/command` sent as an rpc `prompt`, and END the host's turn.
+
+    A host (LiteSuite's LiteTuiAdapter) opens a turn for every `prompt` and waits
+    for `turn_end`. A slash line goes to `_handle_command`, which for most
+    commands (`/engine start`, `/model`) never streams, so no `turn_end` came and
+    the host sat on "Thinking" forever (Ryan 2026-12-12, LiteChat: "loaded engine
+    but just thinking wont reply").
+
+    Rule: a command that starts a model turn (a `turn_start` is emitted) owns its
+    own `turn_end`. Otherwise the command's synchronous system lines go back as
+    text, then `turn_end` -- at once, or when the chat worker it started (e.g. a
+    compaction) finishes.
+    """
+    starts_before = getattr(app, "_rpc_turn_starts", 0)
+    chat_before = {w for w in app.workers if w.group == "chat" and not w.is_finished}
+    lines: list[str] = []
+    original = app.system_message
+
+    def capture(text, *args, **kwargs):
+        lines.append(str(text))
+        return original(text, *args, **kwargs)
+
+    names = ("system_message", "_system")
+    shadowed = {name: vars(app)[name] for name in names if name in vars(app)}
+    for name in names:
+        setattr(app, name, capture)
+    try:
+        app._submit_text(message, alt_chord=False, source="rpc")
+    finally:
+        for name in names:
+            if name in shadowed:
+                setattr(app, name, shadowed[name])
+            else:
+                delattr(app, name)
+
+    def finish() -> None:
+        if getattr(app, "_rpc_turn_starts", 0) != starts_before:
+            return
+        if lines:
+            app._rpc_emit({"type": "text_delta", "text": "\n".join(lines)})
+        app._rpc_emit({"type": "turn_end", "stopReason": "stop", "command": True})
+
+    started = [w for w in app.workers
+               if w.group == "chat" and not w.is_finished and w not in chat_before]
+    if not started:
+        finish()
+        return
+
+    async def wait_then_finish() -> None:
+        for worker in started:
+            await worker.wait()
+        finish()
+
+    app.run_worker(wait_then_finish(), group="rpc-slash", exit_on_error=False)
 
 
 def _profile_error(app, profile: str) -> str:
