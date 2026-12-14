@@ -905,8 +905,10 @@ class CompactionCard(Vertical):
         """Retain each request/tool duration even after the final ledger replaces status."""
         first = timing["first_chunk_s"]
         first_text = f"{first:.2f}s" if first is not None else "unreported"
+        slice_no = timing.get("slice")
+        label = f"Slice {slice_no}/{timing['of']}" if slice_no else f"Round {timing['round']}"
         self.mount(Static(
-            f"Round {timing['round']}: model {timing['model_s']:.2f}s · "
+            f"{label}: model {timing['model_s']:.2f}s · "
             f"first chunk {first_text} · tools {timing['tools_s']:.2f}s",
             classes="compaction-round"), before=self.status)
 
