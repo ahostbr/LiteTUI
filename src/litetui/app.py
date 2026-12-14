@@ -11860,13 +11860,19 @@ class LiteTUI(App):
                     slice_out = ""
                     first_chunk_s = None
                     async for chunk in stream:
-                        if first_chunk_s is None:
-                            first_chunk_s = time.perf_counter() - slice_started
                         if not chunk.choices:
                             continue
                         delta = chunk.choices[0].delta
-                        if getattr(delta, "content", None):
-                            slice_out += delta.content
+                        content = getattr(delta, "content", None)
+                        if first_chunk_s is None and (
+                            content
+                            or getattr(delta, "reasoning", None)
+                            or getattr(delta, "reasoning_content", None)
+                            or getattr(delta, "tool_calls", None)
+                        ):
+                            first_chunk_s = time.perf_counter() - slice_started
+                        if content:
+                            slice_out += content
                     slice_out = slice_out.strip()
                     # record_round reads first_chunk_s and tools_s unconditionally
                     # (widgets.py); a slice timing missing them died here as a
@@ -12025,8 +12031,6 @@ class LiteTUI(App):
                 # because it reuses the same chunk shapes and widgets.
                 async for chunk in stream:
                     provider_metadata = getattr(chunk, "provider_metadata", None) or provider_metadata
-                    if first_chunk_s is None:
-                        first_chunk_s = time.perf_counter() - round_started
                     usage = getattr(chunk, "usage", None)
                     if usage is not None:
                         round_usage = {
@@ -12048,6 +12052,13 @@ class LiteTUI(App):
                     if not chunk.choices:
                         continue
                     delta = chunk.choices[0].delta
+                    if first_chunk_s is None and (
+                        getattr(delta, "content", None)
+                        or getattr(delta, "reasoning", None)
+                        or getattr(delta, "reasoning_content", None)
+                        or getattr(delta, "tool_calls", None)
+                    ):
+                        first_chunk_s = time.perf_counter() - round_started
                     token = getattr(delta, "reasoning_content", None) or getattr(
                         delta, "reasoning", None
                     )
