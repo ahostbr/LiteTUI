@@ -27,18 +27,18 @@ class App:
         pass
 
 
-def test_a_still_loading_server_is_not_nothing_serving():
+def test_a_still_loading_server_is_not_nothing_serving(monkeypatch):
     app = App()
-    BasaltBackend._health_state = lambda host, timeout=2.0: "loading"
+    monkeypatch.setattr(BasaltBackend, "_health_state", staticmethod(lambda host, timeout=2.0: "loading"))
     assert not nothing_serving(app), "a still-loading server is serving, not nothing"
     assert not should_hold(app, "typed"), "a typed send must not start a second engine"
 
 
-def test_settle_does_not_treat_still_loading_as_served():
+def test_settle_does_not_treat_still_loading_as_served(monkeypatch):
     app = App()
     app._engine_autostart = True
     held = {"text": "hello"}
     app._engine_autostart_held = [held]
     app._pending_input = [held]
-    BasaltBackend._health_state = lambda host, timeout=2.0: "loading"
+    monkeypatch.setattr(BasaltBackend, "_health_state", staticmethod(lambda host, timeout=2.0: "loading"))
     assert settle(app, app.backend) is False, "held messages must not be sent while loading"
