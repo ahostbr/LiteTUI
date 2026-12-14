@@ -136,9 +136,32 @@ def test_a_loaded_server_is_ready_and_reports_its_own_context(server):
     assert "attached Basalt server" in backend.engine_status()
 
 
-def test_a_server_still_loading_or_unloaded_is_not_ready_for_a_turn(server):
+def test_a_server_still_loading_is_not_ready_and_says_loading_not_unloaded(server):
+    """Ryan 2026-12-14: while the server was still loading its model after a restart, a request
+    failed with "the Basalt server has unloaded its model; sending would load it again". The
+    server's /health says `loading` and its /v1/models status says "loading": the load is IN
+    FLIGHT. Not ready for a turn is right; calling it unloaded and telling him to load it again
+    is the bug. The same words must not come from ensure_running, engine_status or the send."""
     server.update(loaded=False, loading=True)
     backend = _backend(server["host"])
+    assert BasaltBackend._health_state(server["host"]) == "loading"
+    with pytest.raises(BackendError, match="still loading") as exc:
+        asyncio.run(backend.ensure_running())
+    assert "unloaded" not in str(exc.value)
+    assert backend.loaded_models() == []
+    status = backend.engine_status()
+    assert "LOADING" in status and "UNLOADED" not in status
+    with pytest.raises(BackendError, match="still loading") as exc:
+        asyncio.run(backend.ensure_chat_ready(MODEL))
+    assert "unloaded" not in str(exc.value)
+
+
+def test_an_unloaded_server_is_not_ready_and_says_unloaded(server):
+    """The other half of the same door, unchanged: a server whose model really was unloaded
+    still says so — that one a turn WOULD load it again."""
+    server.update(loaded=False, loading=False)
+    backend = _backend(server["host"])
+    assert BasaltBackend._health_state(server["host"]) == "unloaded"
     with pytest.raises(BackendError, match="Basalt server .* unloaded"):
         asyncio.run(backend.ensure_running())
     assert backend.loaded_models() == [] and "UNLOADED" in backend.engine_status()

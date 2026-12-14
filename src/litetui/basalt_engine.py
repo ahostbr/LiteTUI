@@ -531,8 +531,14 @@ def refuse_reason(settings, cfg: dict, host: str, *, healthy) -> str | None:
     """Why a start must NOT happen, or None (the user 2026-09-10: check, ask, then load)."""
     if healthy(host):
         return f"a Basalt server is already answering at {host} — attach to it; nothing was started."
-    if probe(host)[0] == "basalt":
+    kind, body, _said = probe(host)
+    if kind == "basalt":
         # Up with its model unloaded or still loading: a second server could not bind the port.
+        # The server says which (`loading`): telling a man to load what is loading is the lie
+        # Ryan saw 2026-12-14, so the two get their own words.
+        if isinstance(body, dict) and body.get("loading"):
+            return (f"a Basalt server is already answering at {host} and is still loading its model — "
+                    "wait for it to finish, or stop it where it was started; nothing was started.")
         return (f"a Basalt server is already answering at {host} without its model loaded — load it from "
                 "that server's own page, or stop it where it was started; nothing was started.")
     if engine_process_alive():

@@ -88,13 +88,17 @@ class StrataBackend(OwnedEngineLifecycle):
 
     @staticmethod
     def _health_state(host: str, timeout: float = 2.0) -> str | None:
-        """'loaded' | 'unloaded' | None (no Strata server answering) from `GET /health`.
+        """'loaded' | 'loading' | 'unloaded' | None (no Strata server answering) from `GET /health`.
         A server that does not identify itself as Strata (T1316: whisper-server on :8080 also
-        answers /health 200) is None, as if nothing were there."""
+        answers /health 200) is None, as if nothing were there. A server whose /health says
+        `loaded: false` with `loading` is still loading its weights (the same serve/ code Basalt
+        forked): not ready for a turn, but not unloaded either — the load is in flight."""
         kind, body, _said = strata_engine.probe(host, timeout)
         if kind != "strata" or not isinstance(body, dict):
             return None
-        return "unloaded" if body.get("loaded") is False else "loaded"
+        if body.get("loaded") is not False:
+            return "loaded"
+        return "loading" if body.get("loading") else "unloaded"
 
     @classmethod
     def _health(cls, host: str, timeout: float = 2.0) -> bool:
@@ -111,6 +115,11 @@ class StrataBackend(OwnedEngineLifecycle):
             if self._owned is not None and self._owned.alive:
                 return f"ok (engine started by LiteTUI, pid {getattr(self._owned.proc, 'pid', '?')})"
             return "ok"
+        if state == "loading":
+            raise BackendError(
+                f"the {self.label} server at {host} is up but is still loading its model — a request "
+                "would wait on a server that has not finished loading. Wait for it (/engine status "
+                "says how far it has got), or stop it and /engine start.")
         if state == "unloaded":
             raise BackendError(
                 f"the {self.label} server at {host} is up but has unloaded its model, and a request would "
@@ -159,8 +168,8 @@ class StrataBackend(OwnedEngineLifecycle):
 
     def engine_status(self) -> str:
         host = self.host()
-        said = {"loaded": "answering, model loaded", "unloaded": "answering, model UNLOADED",
-                None: "NOT answering"}[self._health_state(host)]
+        said = {"loaded": "answering, model loaded", "loading": "answering, model LOADING",
+                "unloaded": "answering, model UNLOADED", None: "NOT answering"}[self._health_state(host)]
         if self._owned is not None:
             return f"LiteTUI-owned {self.label} server at {host}: {said} (log {self._owned.log_path})"
         if said == "NOT answering":
@@ -246,13 +255,22 @@ class StrataBackend(OwnedEngineLifecycle):
     def _chat_ready_sync(self, key: str | None) -> None:
         if not key:
             raise BackendError("no model is selected — /model to pick one before sending.")
-        rows = {r.key: r for r in self._list_sync()}
-        if key not in rows:
-            only = ", ".join(sorted(rows)) or "none"
+        entries = self._entries()
+        ids = sorted(e["id"] for e in entries)
+        if key not in ids:
+            only = ", ".join(ids) or "none"
             raise BackendError(
                 f"{key!r} is not what this {self.label} server serves (it serves {only}). One model per "
                 "process — /model to choose another, then /engine stop and /engine start.")
-        if not rows[key].loaded:
+        entry = next(e for e in entries if e["id"] == key)
+        status = entry.get("status")
+        if isinstance(status, dict) and status.get("value") == "loading":
+            # The load is IN FLIGHT, not done and gone: Ryan 2026-12-14 saw a send during the load
+            # after a restart refused with "has unloaded its model; sending would load it again".
+            raise BackendError(
+                f"the {self.label} server is still loading its model — sending now would wait on a "
+                "server that has not finished loading. /engine status says how far it has got.")
+        if not self._loaded(entry):
             raise BackendError(
                 f"the {self.label} server has unloaded its model; sending would load it again (tens of GB "
                 "of RAM). Load it from the server's own page, or /engine stop then /engine start.")

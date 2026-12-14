@@ -53,13 +53,16 @@ class BasaltBackend(StrataBackend):
 
     @staticmethod
     def _health_state(host: str, timeout: float = 2.0) -> str | None:
-        """'loaded' | 'unloaded' | None from `GET /health`. A server that does not say it is
-        Basalt is None, as if nothing were there. A server still loading its weights says
-        `loaded: false` and is 'unloaded': not ready for a turn."""
+        """'loaded' | 'loading' | 'unloaded' | None from `GET /health`. A server that does not say
+        it is Basalt is None, as if nothing were there. A server still loading its weights says
+        `loaded: false` with `loading`: not ready for a turn, but NOT unloaded — the load is in
+        flight, and calling it unloaded told Ryan to load a model that was loading (2026-12-14)."""
         kind, body, _said = basalt_engine.probe(host, timeout)
         if kind != "basalt" or not isinstance(body, dict):
             return None
-        return "unloaded" if body.get("loaded") is False else "loaded"
+        if body.get("loaded") is not False:
+            return "loaded"
+        return "loading" if body.get("loading") else "unloaded"
 
     def _foreign_note(self, host: str) -> str:
         if self._starting or (self._owned is not None and self._owned.alive):

@@ -385,6 +385,12 @@ def test_start_refuses_before_spawning_when_a_basalt_server_already_answers(tmp_
     monkeypatch.setattr(eng, "probe", lambda host, timeout=2.0: ("basalt", {"service": "basalt", "loaded": False}, ""))
     with pytest.raises(BackendError, match="already answering at .* without its model loaded"):
         eng.start(settings, healthy=lambda host: False, spawn=_never)
+    # Up and its weights are loading RIGHT NOW (the server says `loading`): the refusal must not
+    # tell him to load a model that is already loading (Ryan 2026-12-14).
+    monkeypatch.setattr(eng, "probe", lambda host, timeout=2.0:
+                        ("basalt", {"service": "basalt", "loaded": False, "loading": True}, ""))
+    with pytest.raises(BackendError, match="already answering at .* still loading its model"):
+        eng.start(settings, healthy=lambda host: False, spawn=_never)
 
 
 def test_a_foreign_server_on_the_port_is_refused_naming_the_process(tmp_path, monkeypatch):

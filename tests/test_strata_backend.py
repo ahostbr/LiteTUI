@@ -33,7 +33,7 @@ def server():
     load switch `serve/server.py` answers — POST /v1/unload and /v1/load (200 with the new
     state, 409 while a request runs, 404 on a build without them)."""
     state = {"loaded": True, "images": False, "busy": 0, "switch": True, "unload_status": None,
-             "load_fails": None, "posts": [], "service": "strata", "models": True}
+             "load_fails": None, "posts": [], "service": "strata", "models": True, "loading": False}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -67,8 +67,8 @@ def server():
             return self._reply(200, {"status": "loaded"})
 
         def do_GET(self):
-            status = {"value": "loaded" if state["loaded"] else "unloaded"}
-            health = {"status": "ok", "loaded": state["loaded"]}
+            status = {"value": "loaded" if state["loaded"] else "loading" if state["loading"] else "unloaded"}
+            health = {"status": "ok", "loaded": state["loaded"], "loading": state["loading"]}
             if state["service"] is not None:
                 health["service"] = state["service"]      # None: a build without the field, or not Strata at all
             body = {
@@ -137,6 +137,24 @@ def test_an_unloaded_server_is_not_ready_because_a_turn_would_reload_it(server):
         asyncio.run(backend.ensure_chat_ready("qwen3.8-flash-next-iq3_xxs"))
     assert backend.loaded_models() == [] and backend.seat_snapshot("qwen3.8-flash-next-iq3_xxs") is None
     assert "UNLOADED" in backend.engine_status()
+
+
+def test_a_server_still_loading_says_loading_not_unloaded(server):
+    """The lie Basalt told on 2026-12-14 (a send during the load after a restart was told the model
+    had been unloaded, and that sending would load it again): Strata's serve/ is the same code, so
+    a server whose /health says `loading` gets the truth from the shared backend too — not ready
+    for a turn, but nothing is told to load what is loading."""
+    server["loaded"], server["loading"] = False, True
+    backend = _backend(server["host"])
+    assert backend._health_state(server["host"]) == "loading"
+    with pytest.raises(BackendError, match="still loading") as exc:
+        asyncio.run(backend.ensure_running())
+    assert "unloaded" not in str(exc.value)
+    status = backend.engine_status()
+    assert "LOADING" in status and "UNLOADED" not in status
+    with pytest.raises(BackendError, match="still loading") as exc:
+        asyncio.run(backend.ensure_chat_ready("qwen3.8-flash-next-iq3_xxs"))
+    assert "unloaded" not in str(exc.value)
 
 
 def test_a_foreign_server_on_the_port_is_not_strata_and_every_verb_says_who_is_there(server, monkeypatch):
