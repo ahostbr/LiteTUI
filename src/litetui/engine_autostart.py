@@ -39,7 +39,7 @@ def nothing_serving(app) -> bool:
     host = getattr(backend, "host", None)
     if callable(health) and callable(host):
         try:
-            return health(host()) != "loaded"
+            return health(host()) not in ("loaded", "loading")
         except Exception:  # noqa: BLE001 - cannot tell: keep the old answer
             return False
     return False
@@ -153,7 +153,7 @@ def settle(app, backend) -> bool:
     app._engine_autostart_held = []
     if not held:
         return False
-    served = app.backend is backend and not nothing_serving(app)
+    served = app.backend is backend and backend._health_state(backend.host()) == "loaded"
     if served:
         app._flush_pending_input()
     else:
