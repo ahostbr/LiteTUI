@@ -90,16 +90,21 @@ def should_hold(app, source: str) -> bool:
 # settings will hit again is remembered with those settings; a send under the SAME settings says so
 # instead of spawning. A different setting, or an explicit /engine start, tries again.
 
-_KEY_FIELDS = ("ninfer_executable", "ninfer_artifact", "ninfer_max_context", "ninfer_max_concurrency",
-               "ninfer_kv_dtype", "ninfer_kv_capacity", "ninfer_host_kv_mib", "ninfer_speed_preset",
-               "ninfer_fast_prefill_kernel")
-
-
 def settings_key(app) -> tuple:
-    """What a start would run with: the engine's name and every setting that changes its argv."""
+    """What a start would run with: the engine's name and every setting that changes its argv.
+
+    Every engine's launch settings are `<prefix>_*` — the backend's `_setting_prefix`, else its
+    name (the same convention `settings_scope._ENGINE_LAUNCH` lists them by). The T1338 original
+    named nine ninfer fields by hand, so for basalt/strata/xolotl the key was the name plus
+    Nones — no change to the engine's own settings could ever unblock a declined send — and two
+    ninfer argv settings (`ninfer_auto_long_anchors`, `ninfer_derive_session_keys`,
+    ninfer_engine.py) were missing from the list."""
     backend = getattr(app, "backend", None)
     s = getattr(backend, "_settings", None) or getattr(app, "settings", None)
-    return (getattr(backend, "name", ""), *(str(getattr(s, field, None)) for field in _KEY_FIELDS))
+    name = str(getattr(backend, "name", "") or "")
+    prefix = str(getattr(backend, "_setting_prefix", "") or name) + "_"
+    fields = sorted(k for k in dir(s) if k.startswith(prefix)) if s is not None else []
+    return (name, *(str(getattr(s, field, None)) for field in fields))
 
 
 def remember_failure(app, error) -> None:

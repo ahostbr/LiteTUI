@@ -263,6 +263,39 @@ def test_a_failure_that_may_not_repeat_never_blocks_a_send(box):
     assert engine_autostart.should_hold(app, "typed")
 
 
+# ── the remembered key names the settings a start would run with, EVERY engine ──
+
+def test_a_basalt_failure_is_remembered_under_basalts_own_settings():
+    """T1338's key listed ninfer fields only, so for basalt/strata/xolotl it was the backend name
+    plus Nones: every failure stuck, and no change to the engine's own settings could unblock a
+    declined send. The contract is "a different setting tries again" — for every engine."""
+    from litetui.settings import Settings
+
+    settings = Settings(backend="basalt", basalt_root="D:/one", basalt_max_context=150000)
+    app = SimpleNamespace(backend=SimpleNamespace(name="basalt", _settings=settings,
+                                                  start_engine=lambda **k: None),
+                          model_id="", _rpc=False, _spawned_marker=False)
+    engine_autostart.remember_failure(
+        app, eng.EngineStartFailed("Basalt exited before it was ready — no Blackwell GPU found", reason="x"))
+    words = engine_autostart.declined_words(app, "typed")
+    assert words and "no Blackwell GPU" in words
+    settings.basalt_max_context = 32768                     # a different setting: tries again
+    assert engine_autostart.declined_words(app, "typed") is None
+    assert engine_autostart.should_hold(app, "typed")
+
+
+def test_a_ninfer_setting_that_changes_the_argv_also_unblocks(box):
+    """ninfer_auto_long_anchors and ninfer_derive_session_keys change the spawn's argv
+    (ninfer_engine.py) but were not in the remembered key: toggling one left a stale block."""
+    app = _App(box, None)
+    _failing_backend(app, _vram_error())
+    asyncio.run(model_switch.start_and_connect(app, app.backend))
+    assert engine_autostart.declined_words(app, "typed")
+    box.settings.ninfer_auto_long_anchors = True
+    assert engine_autostart.declined_words(app, "typed") is None
+    assert engine_autostart.should_hold(app, "typed")
+
+
 def test_the_status_line_for_a_progress_step_is_a_status_not_a_log_line(box):
     app = _App(box, None)
     seen = []
