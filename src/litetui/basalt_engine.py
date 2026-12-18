@@ -483,6 +483,9 @@ def run_config(settings, pack: Path, port: int) -> dict:
     # the pack's own settings over LiteTUI's computed ones; the free-text field, the user's last word, over both
     model.update(model_defaults(pack))
     model.update(extra_settings(settings))
+    # null in the pack's file or the free-text field removes a computed setting: an engine for a newer
+    # architecture can refuse a flag the others take (Basalt's mistral5 refuses --max-running).
+    model = {k: v for k, v in model.items() if v is not None}
     return {"version": 2, "models": [model],
             "server": {"host": "127.0.0.1", "port": port, "image-remote-only": True}}
 
