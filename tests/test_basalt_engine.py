@@ -527,16 +527,29 @@ def test_another_architecture_keeps_litetuis_int8_default_and_its_262k_ceiling(t
         eng.run_config(settings, pack, 8091)
 
 
-def _gguf_pack(path, arch, context=None):
+def _gguf_pack(path, arch, context=None, extra=None):
     """A `.basalt` file converted from GGUFs: no `arch` key, only the source's `gguf_kv`."""
     import struct
     kv = {"general.architecture": arch}
     if context is not None:
         kv[f"{arch}.context_length"] = context
+    kv.update(extra or {})
     body = json.dumps({"format": "basalt", "version": 2, "gguf_kv": kv, "tensors": {}}).encode()
     head = struct.pack("<8sIIQ40s", b"BASALTMF", 2, 1, (64 << 10) + len(body), b"")
     head += struct.pack("<64sQQ32s16s", b"meta", 64 << 10, len(body), b"", b"")
     path.write_bytes(head.ljust(64 << 10, b"\0") + body)
+
+
+def test_a_vision_tower_inside_the_pack_turns_blank_vision_on(tmp_path):
+    """Mistral 5 (NemoChonk) keeps its 30-block tower in the pack, with no `vision/mmproj` section:
+    every start ran images=off until Ryan asked (2026-12-18) "fix the check ... set that to Vision Dynamic"."""
+    settings, (pack, text) = _install(tmp_path, "NemoChonk-Nano", "text-only")
+    _gguf_pack(pack, "mistral5", extra={"mistral5.vision.block_count": 30})
+    _gguf_pack(text, "mistral5")
+    assert eng.pack_has_vision(pack) and not eng.pack_has_vision(text)
+    assert eng.run_config(settings, pack, 8091)["models"][0]["vision"] == "dynamic"
+    assert "vision" not in eng.run_config(settings, text, 8091)["models"][0]
+    assert eng.pack_arch(pack) == "mistral5" and eng.pack_trained_context(pack) is None
 
 
 def test_a_gguf_converted_pack_takes_its_arch_and_trained_context_from_the_source_keys(tmp_path):

@@ -286,18 +286,20 @@ _ARCH_CACHE: dict = {}
 _META_LIMIT = 256 << 20
 
 
-def _pack_limits(pack) -> tuple[str | None, int | None]:
-    """(architecture, trained context) a pack's `meta` section states, (None, None) for a file that is
-    missing, unreadable or not a pack. The architecture is `arch`, else - a pack converted from GGUFs
-    (tools/convert/convert.py --gguf) carries the source's keys only - `gguf_kv["general.architecture"]`;
-    the trained context is `gguf_kv["<arch>.context_length"]` when the meta has it. Cached per file
-    version: `meta` lists every tensor, so it is read once, and this only ever picks per-model limits."""
+def _pack_limits(pack) -> tuple[str | None, int | None, bool]:
+    """(architecture, trained context, vision tower inside the pack) a pack's `meta` section states,
+    (None, None, False) for a file that is missing, unreadable or not a pack. The architecture is `arch`,
+    else - a pack converted from GGUFs (tools/convert/convert.py --gguf) carries the source's keys only -
+    `gguf_kv["general.architecture"]`; the trained context is `gguf_kv["<arch>.context_length"]` when the
+    meta has it; an in-pack vision tower is `gguf_kv["<arch>.vision.block_count"]` (Mistral 5 keeps its
+    tower in the pack, not in a `vision/mmproj` section). Cached per file version: `meta` lists every
+    tensor, so it is read once, and this only ever picks per-model limits."""
     try:
         st = os.stat(pack)
         key = (str(pack), st.st_mtime_ns, st.st_size)
         if key in _ARCH_CACHE:
             return _ARCH_CACHE[key]
-        arch, trained = None, None
+        arch, trained, tower = None, None, False
         with open(pack, "rb") as fh:
             head = fh.read(_PACK_HEADER_BYTES)
             magic, _version, count, _size, _pad = _PACK_HEADER.unpack_from(head, 0)
@@ -312,11 +314,13 @@ def _pack_limits(pack) -> tuple[str | None, int | None]:
                         arch = found if isinstance(found, str) else None
                         ctx = kv.get(f"{arch}.context_length") if arch else None
                         trained = ctx if type(ctx) is int and ctx > 0 else None
+                        blocks = kv.get(f"{arch}.vision.block_count") if arch else None
+                        tower = type(blocks) is int and blocks > 0
                         break
-        _ARCH_CACHE[key] = (arch, trained)
-        return arch, trained
+        _ARCH_CACHE[key] = (arch, trained, tower)
+        return arch, trained, tower
     except (OSError, struct.error, ValueError, AttributeError):
-        return None, None
+        return None, None, False
 
 
 def pack_arch(pack) -> str | None:
@@ -363,8 +367,9 @@ def has_inkling_pack(settings) -> bool:
 
 
 def pack_has_vision(pack) -> bool:
-    """Does the pack carry its image projector (the mmproj given to the converter)?"""
-    return VISION_SECTION in pack_sections(pack)
+    """Does the pack carry vision: its image projector (the mmproj given to the converter), or a
+    vision tower inside the pack that the engine runs itself (Mistral 5)?"""
+    return VISION_SECTION in pack_sections(pack) or _pack_limits(pack)[2]
 
 
 def effective_vision(settings, pack) -> str | None:
