@@ -331,7 +331,9 @@ async def bench_request(app: Any, command: dict[str, Any]) -> None:
         checked = model_transport.for_app(app)
         if type(checked) is not model_transport.OpenAITransport:
             raise ValueError(f"the {app.backend.name} backend cannot be measured this way")
-        transport = model_transport.OpenAITransport(app.client.with_options(max_retries=0), backend=app.backend)
+        client = app.client.with_options(max_retries=0)
+        _ = client.chat.completions  # the library imports this on first use: 0.3 s that are not the engine's
+        transport = model_transport.OpenAITransport(client, backend=app.backend)
         start = time.perf_counter()
         stream = await transport.create(
             model=app.model_id, messages=command["messages"], temperature=command["temperature"], stream=True,

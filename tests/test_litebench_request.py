@@ -50,6 +50,13 @@ def test_the_numbers_are_the_servers_own(ready):
     assert s["timings"] is None  # this engine reports none: null, not 0
 
 
+def test_the_very_first_request_is_not_charged_for_our_own_start_up(ready):
+    rpc, _, _ = ready(steady)
+    ask(rpc, "a")
+    # Opening the connection is in it, as on any route. Loading our client library was too: 240 ms.
+    assert rpc.until("bench.sample", id="a")["ttft_ms"] == pytest.approx(TTFT * 1000, abs=100)
+
+
 def test_the_first_token_is_timed_the_same_when_the_engine_opens_its_reply_late(ready):
     rpc, _, _ = ready(lambda body: ["LATE", *steady(body)])
     for i in range(2):
