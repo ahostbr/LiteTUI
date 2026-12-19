@@ -522,6 +522,10 @@ class TurnEngine:
 
     #: A summary under this many tokens is not worth retrying for.
     COMPACT_MIN_RETRY_TOKENS = 1024
+    #: Less room than this, by the server's own count, and the compaction leaves the kept tail out of its
+    #: request. Half of 205 recorded compactions used more than 8,265 tokens from first round to last
+    #: (measured 2026-12-19: the growth of the prompt over the rounds plus the final reply).
+    COMPACT_ROOM_MIN = 8192
     #: compact_request(pinned_effort=...) default: use the effort the request itself resolved.
     UNPINNED = _UNPINNED
     thinking_budget_for = staticmethod(thinking_budget_for)
