@@ -4635,6 +4635,8 @@ class LiteTUI(App):
             self.store.record_msg(msg, usage=usage, model=self.model_id)
         else:
             self.store.record_msg(msg)
+        if msg.get("role") != "assistant":
+            LiteTUI._count_since_frame(self)  # a reply's own size arrives with its usage frame
 
     def _append_to_system(self, text: str) -> None:
         """Extend the FIRST system message rather than adding another one.
@@ -7565,17 +7567,59 @@ class LiteTUI(App):
         if not getattr(self, "ctx_loaded", False) and self.model_id:
             self._fetch_ctx_window()
 
+    #: Characters per token for what came in since the last usage frame. Measured 2026-12-19 on the saved
+    #: conversations (3,326 gaps of over 2,000 tokens between one frame and the next prompt): 4 was short
+    #: in 2,749 of them and 19% short overall, 3 is 9% over. Over compacts a little early; short is how a
+    #: window fills unseen. The next frame replaces the estimate either way.
+    SINCE_FRAME_CHARS_PER_TOKEN = 3
+
+    def _context_since_frame(self) -> int | None:
+        """The last usage frame plus what the conversation gained since; None with no frame to add to.
+
+        Counts what is resent: text, tool-call arguments, a reply's reasoning. Images are not counted."""
+        conv = self.conversation
+        base = getattr(self, "_guard_base", None)
+        if not (base and base[0] == self.convo_id and 0 < base[1] <= len(conv) and conv[base[1] - 1] is base[3]):
+            return None
+        chars = sum(LiteTUI._msg_wire_chars(m) + len(m.get("reasoning_content") or "") for m in conv[base[1]:])
+        per = LiteTUI.SINCE_FRAME_CHARS_PER_TOKEN
+        return base[2] + (chars + per - 1) // per
+
+    def _count_since_frame(self) -> None:
+        """Move the meter with the conversation, not only with the engine's replies (T1476).
+
+        The footer, the host's meter and the auto-compact threshold all read `ctx_used`, so one
+        assignment keeps them on one number. The native loops count their own context."""
+        backend = getattr(self, "backend", None)
+        if hasattr(backend, "app_server") or getattr(backend, "owns_native_turns", False):
+            return
+        used = LiteTUI._context_since_frame(self)
+        if used is not None:
+            LiteTUI._show_estimate(self, used)
+
+    def _show_estimate(self, used: int) -> None:
+        # The number, not a flag: the native loops write `ctx_used` themselves, and a flag left
+        # behind by a local turn would call their readings estimates.
+        self._ctx_estimate = used
+        self.ctx_used = used
+
+    def _note_frame(self, total_tokens: int) -> None:
+        """The engine's own count: it replaces whatever was estimated since the last one."""
+        self._ctx_estimate = None
+        self.ctx_used = int(total_tokens)
+
+    def _ctx_exact(self) -> bool:
+        return self.ctx_used is not None and self.ctx_used != getattr(self, "_ctx_estimate", None)
+
     def _guard_prompt_estimate(self, request_messages: list[dict], tools=None) -> int | None:
         """Tokens the next request's prompt carries, for the context guard.
 
-        From the last request's own usage when this conversation has one: what that request left
-        in the conversation plus chars/4 of the messages added since. Otherwise chars/4 of all
-        that is sent, and never less than the meter. Images are not counted (`_msg_chars` reads
-        text), one reason the stream is watched as well as the request."""
-        conv = self.conversation
-        base = getattr(self, "_guard_base", None)
-        if base and base[0] == self.convo_id and 0 < base[1] <= len(conv) and conv[base[1] - 1] is base[3]:
-            return base[2] + (self._msg_chars(conv[base[1]:]) + 3) // 4
+        The meter's own number when this conversation has a usage frame (`_context_since_frame`).
+        Otherwise chars/4 of all that is sent, and never less than the meter. Images are not
+        counted, one reason the stream is watched as well as the request."""
+        used = self._context_since_frame()
+        if used is not None:
+            return used
         tool_chars = len(json.dumps(tools, default=str)) if tools else 0
         estimate = (self._msg_chars(request_messages) + tool_chars + 3) // 4
         return max(int(getattr(self, "ctx_used", 0) or 0), estimate)
@@ -7606,7 +7650,10 @@ class LiteTUI(App):
                      else f"[stopped at the {pct}% context guard, compacting]")
         self._compact_forced = True
         self._guard_said = True
+        if prompt_tokens is not None and prompt_tokens != self.ctx_used:
+            self._show_estimate(prompt_tokens)  # the compaction that follows is announced at the size that caused it
         return True
+
     def _autocompact_due(self) -> int | None:
         """The window percent when a compaction is DUE, else None. A TEST — it
         never starts one.
@@ -7667,7 +7714,7 @@ class LiteTUI(App):
             # filter back out.
             self._emit_compaction("deferred_busy",
                                   tokens_before=self.ctx_used,
-                                  tokens_before_exact=self.ctx_used is not None)
+                                  tokens_before_exact=LiteTUI._ctx_exact(self))
             return
         self._system(
             f"Auto-compacting - context at {pct}% of "
@@ -10265,7 +10312,7 @@ class LiteTUI(App):
                             self._record_usage(u)
                         request_usage = dict(self.last_usage)
                     if not native_loop and u is not None and getattr(u, "total_tokens", None):
-                        self.ctx_used = int(u.total_tokens)
+                        self._note_frame(u.total_tokens)
                         rate = self._tps.final(
                             int(getattr(u, "completion_tokens", 0) or 0),
                             reported_rate=chunk_rate)
@@ -10620,6 +10667,8 @@ class LiteTUI(App):
                         for i, slot in sorted(tool_acc.items())
                     ]
                 self._append(message, usage=request_usage)
+            if request_usage is not None and not native_loop:
+                self._guard_note_usage(request_usage, kept=bool(text_full or tool_acc))
 
             if tool_acc and terminal_widget is not None and not self._stop_requested:
                 # A TOOL ROUND ENDS THIS CARD - SETTLE AND SUMMARISE IT HERE.
@@ -10658,8 +10707,6 @@ class LiteTUI(App):
                 self.call_after_refresh(self._maybe_autocompact)
                 return
 
-            if request_usage is not None and not native_loop:
-                self._guard_note_usage(request_usage, kept=bool(text_full or tool_acc))
             if guard_cut:
                 self._settle_turn_stop_line(
                     terminal_widget,
@@ -11568,6 +11615,8 @@ class LiteTUI(App):
         # An unknown reading (None) or window is not "below 70%": it must not re-arm (T0483-C).
         if value is None or not self.ctx_max:
             return
+        if value == getattr(self, "_ctx_estimate", None):
+            return  # an estimate the next frame may take back would repeat the reminder
         crossed = value * 100 >= self.ctx_max * owner_mode.REMINDER_AT_PERCENT
         if crossed and not self._owner_reminded:
             self._owner_reminded = True
@@ -11673,7 +11722,7 @@ class LiteTUI(App):
             # that from a compaction that never ran. See T827.
             self._emit_compaction("already_recent",
                                   tokens_before=self.ctx_used,
-                                  tokens_before_exact=self.ctx_used is not None,
+                                  tokens_before_exact=LiteTUI._ctx_exact(self),
                                   kept_recent=len(tail))
             return
 
@@ -11706,6 +11755,7 @@ class LiteTUI(App):
         compact_prompt = self._ordinary_prompt_text("compact", fresh=True)
         compact_started = time.perf_counter()
         trigger_tokens = self.ctx_used
+        trigger_exact = LiteTUI._ctx_exact(self)
         before_chars = self._msg_chars(self.conversation)
         before_count = len(self.conversation)
         # Owner mode swaps STEP 1 (NOW.md rewrite + DOMAIN.md append in the owner folder).
@@ -11813,6 +11863,9 @@ class LiteTUI(App):
             round_no, round_budget = 0, self.settings.compact_max_tool_iters
             compact_scale = await asyncio.to_thread(getattr(self, "_effort_scale_now", lambda: None))
             learned_cap = None  # the room a server once named; later rounds start from it
+            # Messages of the conversation itself at the front of `ask`; what follows is compaction's own.
+            sent_len = len(ask) - 1 if compact_tools is not None else 0
+            tail_sent = compact_tools is not None and bool(tail)
             said_cut = False
             # T1460 chunked map-reduce: the head is too big for one safe pass,
             # so each slice gets ONE short request (tools off, serialized text,
@@ -11895,7 +11948,7 @@ class LiteTUI(App):
                             "unchanged.")
                         self._emit_compaction("failed",
                                               tokens_before=self.ctx_used,
-                                              tokens_before_exact=self.ctx_used is not None,
+                                              tokens_before_exact=LiteTUI._ctx_exact(self),
                                               kept_recent=len(tail))
                         return
                     slice_summaries.append(slice_out)
@@ -11952,12 +12005,18 @@ class LiteTUI(App):
                     # so a window that is already full (a turn of many large reads can take it from under the
                     # threshold to 100%) overflows it. Believe the engine's refusal and resend the head only
                     # (the tail stays verbatim), the way compaction worked before the prefix-cache request.
-                    if compact_tools is not None and _context_exceeded(refused):
+                    # A server that answers with a number instead of that code says the same thing when the number is
+                    # too small to compact in. 2026-12-17: 2,561 tokens was taken for a summary and the next round
+                    # was over the window; the kept tail alone was 29,000.
+                    hint = TurnEngine.max_tokens_hint(str(refused))
+                    if compact_tools is not None and (_context_exceeded(refused) or (
+                            tail_sent and hint is not None and hint < TurnEngine.COMPACT_ROOM_MIN)):
                         self._system("The full-context compaction request did not fit this engine's window; "
                                      "retrying with only the older messages.")
                         # The head, rendered as the chat turns rendered it (message 0 untouched, the same tools array and
                         # effort), so the server can still restore its stored prefix: the first fallback sent a different
                         # system text and tools and re-read all 125,834 tokens from zero (request 13, TTFT 1m21s).
+                        later = ask[sent_len + 1:]  # this compaction's finished rounds: their writes already landed
                         ask, compact_tools = head_only_ask, None
                         try:
                             chat_prefix = self._request_messages()
@@ -11971,6 +12030,8 @@ class LiteTUI(App):
                                 compact_tools = self._last_chat_tools
                         except Exception:
                             ask, compact_tools = head_only_ask, None  # scoped-guidance error and the like: the plain head
+                        sent_len, tail_sent = len(ask) - 1, False
+                        ask = ask + later
                         prior_max_tokens = kwargs["max_tokens"]  # the total this round already had; the raise below is on the base
                         kwargs = TurnEngine.compact_request(
                             model_id=self.model_id,
@@ -11994,7 +12055,10 @@ class LiteTUI(App):
                                 if hasattr(self.backend, "request_overrides") else None
                             ),
                         )
-                        kwargs["max_tokens"] = min(kwargs["max_tokens"], prior_max_tokens)
+                        if tail:
+                            learned_cap = None  # that number was the longer request's room
+                        else:
+                            kwargs["max_tokens"] = min(kwargs["max_tokens"], prior_max_tokens)
                         if compact_tools is not None:
                             from litetui.turn_engine import pin_effort
                             kwargs["extra_body"] = pin_effort(kwargs.get("extra_body") or {},
@@ -12002,15 +12066,18 @@ class LiteTUI(App):
                                                               getattr(self, "_last_chat_effort_placement", None))
                         kwargs["stream_options"] = {"include_usage": True}
                         self._eta.clear_prefill()
-                        stream = await model_transport.for_app(self).create(purpose="compaction", **kwargs)
-                        refused = None
+                        try:
+                            stream = await model_transport.for_app(self).create(purpose="compaction", **kwargs)
+                            refused = None
+                        except Exception as again:  # noqa: BLE001 - read below, then raised if it names no room
+                            refused = again  # the shorter request has a number of its own
                     if refused is not None:
                         # REACTIVE ONLY: no prompt size is estimated anywhere. When a server
                         # refuses max_tokens and names the room it has ("... at most 16300"),
                         # believe it and retry once at that number. Anything else is raised as is.
                         hint = TurnEngine.max_tokens_hint(str(refused))
                         if not (hint and TurnEngine.COMPACT_MIN_RETRY_TOKENS <= hint < kwargs["max_tokens"]):
-                            raise
+                            raise refused  # noqa: TRY201 - may be the second refusal, not the one being handled
                         if not said_cut:
                             said_cut = True
                             self._system(
@@ -12219,7 +12286,7 @@ class LiteTUI(App):
             )
             self._emit_compaction("failed",
                                   tokens_before=self.ctx_used,
-                                  tokens_before_exact=self.ctx_used is not None,
+                                  tokens_before_exact=LiteTUI._ctx_exact(self),
                                   kept_recent=len(tail))
             return
         finally:
@@ -12310,7 +12377,7 @@ class LiteTUI(App):
         self._emit_compaction("compacted",
                               tokens_before=trigger_tokens,
                               tokens_after=tokens_after,
-                              tokens_before_exact=trigger_tokens is not None,
+                              tokens_before_exact=trigger_exact,
                               tokens_after_exact=False,
                               messages_dropped=len(head),
                               messages_summarised=len(head),
@@ -12338,7 +12405,7 @@ class LiteTUI(App):
         # ONLY THIS EXIT. `already_recent`, `too_short`, `failed` and
         # `deferred_busy` did not change the conversation, so the occupancy
         # they report is still the truth.
-        self.ctx_used = tokens_after
+        self._show_estimate(tokens_after)
         self._guard_base = None  # the conversation was rewritten: the context guard counts again
         # Succeeded: forget any earlier failure so a later window that
         # happens to land on the same token count is not blocked by it.
