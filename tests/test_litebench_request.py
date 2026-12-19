@@ -50,6 +50,14 @@ def test_the_numbers_are_the_servers_own(ready):
     assert s["timings"] is None  # this engine reports none: null, not 0
 
 
+def test_the_first_token_is_timed_the_same_when_the_engine_opens_its_reply_late(ready):
+    rpc, _, _ = ready(lambda body: ["LATE", *steady(body)])
+    for i in range(2):
+        ask(rpc, f"r{i}")
+        s = rpc.until("bench.sample", id=f"r{i}")
+    assert s["ttft_ms"] == pytest.approx(TTFT * 1000, abs=20)
+
+
 def test_the_request_goes_out_exactly_as_asked(ready):
     rpc, fake, _ = ready(steady)
     ask(rpc, "a")
@@ -82,13 +90,16 @@ def test_four_requests_run_together(ready):
         assert seen == pytest.approx(sent, rel=0.05)
 
 
-def test_a_broken_stream_is_one_failed_sample_and_is_not_sent_again(ready):
-    rpc, fake, _ = ready(lambda body: [text("a"), 0.05, text("b"), "BREAK"])
+def test_a_failed_request_is_one_failed_sample_and_is_not_sent_again(ready):
+    rpc, fake, _ = ready(lambda body: [text("a"), 0.05, text("b"), "BREAK"], lambda body: ["REFUSE"])
     ask(rpc, "a")
     s = rpc.until("bench.sample", id="a")
     assert s["error"] and s["content"] == "ab" and s["usage"] is None
+    ask(rpc, "b")
+    s = rpc.until("bench.sample", id="b")
+    assert "out of memory" in s["error"] and s["ttft_ms"] is None and s["decode_ms"] is None
     time.sleep(1.5)  # longer than the client library's own retry delay
-    assert len(fake.chats) == 1
+    assert len(fake.chats) == 2
 
 
 def test_a_request_that_cannot_be_sent_is_refused(ready):

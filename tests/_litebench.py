@@ -46,7 +46,8 @@ for line in sys.stdin:
 class FakeOpenAI:
     """Streams one reply per request. `replies` is a list of functions (body) -> list of steps;
     the last one repeats. A step is a number (seconds to wait) or a chunk to send; the chunk
-    "BREAK" closes the connection in the middle of the answer."""
+    "BREAK" closes the connection in the middle of the answer. A reply that starts with "LATE" opens
+    only after its first wait, as some engines do; one that is "REFUSE" is an HTTP 500."""
 
     def __init__(self, replies=None):
         self.replies = replies or [lambda body: [text("ok"), done("stop"), usage(5, 1)]]
@@ -86,6 +87,11 @@ class FakeOpenAI:
                         fake.open_now -= 1
 
             def _stream(self, steps):
+                if steps == ["REFUSE"]:
+                    return self._json(500, {"error": {"message": "out of memory"}})
+                if steps[0] == "LATE":
+                    time.sleep(steps[1])
+                    steps = steps[2:]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Transfer-Encoding", "chunked")
