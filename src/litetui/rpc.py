@@ -121,7 +121,13 @@ def _dispatch(app: LiteTUI, cmd: dict[str, Any]) -> None:
         _respond(cmd_id, ok=False, error="Restart checkpoint hold blocks this mutation")
         return
 
-    if cmd_type == "shutdown":
+    if cmd_type == "bench.request":
+        from litetui import litebench_mode
+        if refusal := litebench_mode.request_refusal(app, cmd):
+            _respond(cmd_id, ok=False, error=refusal)
+        else:
+            app.run_worker(litebench_mode.bench_request(app, cmd), group="bench", exit_on_error=False)
+    elif cmd_type == "shutdown":
         _respond(cmd_id, ok=True, result={"ok": True})
         app.exit()
     elif cmd_type == "prompt":

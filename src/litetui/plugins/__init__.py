@@ -280,6 +280,9 @@ class PluginRegistry:
         #: switched off. Defaults to "nothing disabled", so every bare registry
         #: — which is what the tests build — behaves exactly as before.
         self.tools_disabled: Callable[[], frozenset[str]] = frozenset
+        #: The opposite list, for a bench run (litebench_mode): when it is a set, only these tools
+        #: are offered, static and dynamic alike. None, the default, limits nothing.
+        self.tools_allowed: Callable[[], frozenset[str] | None] = lambda: None
         #: DEFERRED TOOLS — Claude Code's shape (the user 2026-09-10 12:5x: "lazy load
         #: ... same way claude does it"). A deferred tool stays DISPATCHABLE, but
         #: its schema is withheld from `tool_specs()` until `search_tools()` loads
@@ -421,6 +424,9 @@ class PluginRegistry:
                 if s["function"]["name"] not in off
                 and self._is_deferred(s["function"]["name"], True) is deferred
             )
+        allowed = self.tools_allowed()
+        if allowed is not None:
+            specs = [s for s in specs if s["function"]["name"] in allowed]
         if not deferred:
             lead = self.resident_names()
             if lead:  # stable: the resident names first, everything else in its old order

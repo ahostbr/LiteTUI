@@ -38,6 +38,7 @@ from litetui.side_panel import await_subtree_composed, present_dialog, show_dial
 
 from litetui import llm_backend
 from litetui import model_residency, model_transport
+from litetui import litebench_mode
 from litetui import paths
 from litetui import tasks as tasks_mod
 from litetui import prompt_compiler
@@ -1639,6 +1640,7 @@ class LiteTUI(App):
         spawn_identity=None,
         owner_memory_dir=None,
         owner_notice=None,
+        bench=None,
         **app_kwargs,
     ):
         if agent_session is None:
@@ -1653,6 +1655,13 @@ class LiteTUI(App):
                                thinking_level='off' if initial_thinking == 'none' else initial_thinking)
         super().__init__(**app_kwargs)
         self._rpc = rpc
+        #: `--mode litebench` (litebench_mode.BenchLaunch), or None. Set once, never saved.
+        self._bench = bench
+        self._bench_tools_settled = asyncio.Event()
+        self._bench_announced = False
+        #: Every event, one JSON line each, for a host that cannot read a visible TUI's stdout.
+        self._bench_events = (open(bench.events_out, "a", encoding="utf-8", buffering=1)
+                              if bench is not None and bench.events_out else None)
         self.last_recap = None
         self._now_turn_active_at: float | None = None
         self._retry_wait_token: object | None = None
@@ -2055,6 +2064,8 @@ class LiteTUI(App):
         self.plugins.tools_disabled = lambda: frozenset(
             self.settings.tools_disabled or ()
         )
+        if bench is not None:
+            self.plugins.tools_allowed = lambda: bench.tools_allow
         # T1418: the egress policy reads its settings LIVE, like tools_disabled above. With no
         # provider installed the block is ON, and `is not False` keeps a null in a hand-edited
         # settings.json from switching it off.
@@ -2382,6 +2393,8 @@ class LiteTUI(App):
         # MCP servers connect AFTER the first frame. See __init__ for why.
         if self.settings.mcp_enabled and self.mcp.configs:
             self._mcp_connect()
+        else:
+            self._bench_tools_settled.set()
         # T507-T1: apply CLI args after connection is up.
         if (self._cli_initial_model or self._first_prompt or self._cli_system_prompt
                 or self._cli_thinking_level or self._launch_options or self._cli_convo_id):
@@ -2709,6 +2722,9 @@ class LiteTUI(App):
             self.system_message(f"mcp: {', '.join(connected)}")
         for line in failed:
             self.system_message(f"[!] mcp {line}")
+        if getattr(self, "_bench", None) is not None:
+            self._bench_tools_settled.set()
+            return  # a retry would change the tools in the middle of a run
         await self._mcp_retry_toolless(dialled)
 
     def _mcp_retry_wanted(self, name: str, *, toolless: bool = False) -> bool:
@@ -2767,8 +2783,8 @@ class LiteTUI(App):
     async def _register_owned_startup(self) -> bool:
         """One strict receipt before a ready event or launch prompt, never races."""
         session = getattr(self, '_agent_session', None)
-        if session is None:
-            return True
+        if session is None or getattr(self, '_bench', None) is not None:
+            return True  # a bench run is not a seat in the fleet
         async with self._owned_registration_lock:
             if self._owned_launch_error:
                 self._cli_launch_error = self._owned_launch_error
@@ -3833,6 +3849,10 @@ class LiteTUI(App):
         # the user switched off must not run even if a branch is added above.
         if name in (self.settings.tools_disabled or ()):
             return tool_denied("tool-disabled", app=self, name=name), False
+        bench = getattr(self, "_bench", None)
+        if bench is not None and name not in bench.tools_allow:
+            # Not "the user switched it off": in a bench run the tool does not exist.
+            return tool_denied("unknown-tool", app=self, name=name), False
         # LOOP-BREAK (tracker above): a call deep in a no-change repetition is
         # refused BEFORE it runs, so a stuck model spends its round reading the
         # refusal instead of performing another dead action.
@@ -4256,6 +4276,8 @@ class LiteTUI(App):
         return self._compose_system_text()
 
     def _compose_system_text(self, *, replace=None) -> str:
+        if getattr(self, "_bench", None) is not None:
+            return self._bench.system_prompt
         from litetui import seat_prompts
         launch = seat_prompts.launch_text(self)
         base = self._with_ordinary_instructions(self.plugins.compose_prompt(replace=replace))
@@ -4403,6 +4425,8 @@ class LiteTUI(App):
 
     def _request_messages(self) -> list[dict]:
         """The conversation as sent. The index and store ride in message 0, injected once."""
+        if getattr(self, "_bench", None) is not None:
+            return litebench_mode.request_messages(self._bench, self.conversation)
         if getattr(self, "_store_injected", None) is not None:
             self._inject_index_once()
             self._inject_lore_once()
@@ -6443,6 +6467,8 @@ class LiteTUI(App):
             self._rpc_turn_starts = getattr(self, "_rpc_turn_starts", 0) + 1
             self._now_turn_active_at = self._active_turn_started_at
             self._paint_now()
+        if getattr(self, "_bench_events", None) is not None:
+            self._bench_events.write(json.dumps(data, default=str) + "\n")
         if not self._rpc:
             return
         from litetui.rpc import rpc_emit
@@ -6611,6 +6637,8 @@ class LiteTUI(App):
             "tool_profile_requested": getattr(self, "_cli_tool_profile", None) or None,
         })
         self._rpc_ready_sent = True
+        if getattr(self, "_bench", None) is not None:
+            litebench_mode.announce(self)
 
     def _resume_cli_convo(self) -> bool:
         """`--convo <id>`: resume that conversation instead of the fresh one.
@@ -6787,6 +6815,14 @@ class LiteTUI(App):
                     self._cli_launch_error = "Launch text mismatch: exact supplied launch provenance could not be proved; resume with identical launch sources or start a new conversation (omit --convo). Nothing was sent"
                     self._system(self._cli_launch_error)
                     return
+            if getattr(self, "_bench", None) is not None:
+                await self._bench_tools_settled.wait()
+                if missing := litebench_mode.missing_tools(self._bench, self._all_tools()):
+                    self._cli_launch_error = f"Bench tools are missing: {', '.join(missing)}; nothing was sent"
+                    self._system(self._cli_launch_error)
+                    return
+                if not self._rpc:  # a headless run announces itself after `ready`
+                    litebench_mode.announce(self)
             # Launch role/method already belongs to the one host system message.
             if self._first_prompt:
                 await self._ensure_chat_ready(timeout=15.0)
@@ -6799,6 +6835,8 @@ class LiteTUI(App):
             self._cli_launch_error = f'Launch configuration failed: {exc}'
             raise
         finally:
+            if getattr(self, "_bench", None) is not None and self._cli_launch_error and not self._rpc:
+                litebench_mode.announce(self)  # the host must hear about a launch that failed
             done = getattr(self, '_cli_args_done', None)
             if done is not None:
                 done.set()
