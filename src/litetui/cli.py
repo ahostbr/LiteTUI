@@ -53,6 +53,17 @@ def main() -> None:
         list_models_main(sys.argv[2:])
         return
 
+    from litetui import litebench_mode
+    if sys.argv[1:2] == ["--litebench-info"]:
+        import json
+        print(json.dumps(litebench_mode.info()))
+        return
+    try:
+        bench = litebench_mode.prescan(sys.argv[1:])  # before anything imports litetui.paths
+    except ValueError as exc:
+        print(f"litetui: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
     parser = argparse.ArgumentParser(
         prog="litetui",
         description="LiteTUI — a terminal interface for local LLMs",
@@ -97,9 +108,11 @@ def main() -> None:
         "--mode",
         type=str,
         default=None,
-        choices=["normal", "plan"],
-        help="plan: load ls-plan-w-quizmaster and ask through ask_user_question",
+        choices=["normal", "plan", "litebench"],
+        help="plan: load ls-plan-w-quizmaster and ask through ask_user_question; "
+             "litebench: a benchmark contestant with only the prompt and tools in --bench-config",
     )
+    parser.add_argument("--bench-config", help="litebench mode: absolute path of the run's JSON config")
     agent_selection = parser.add_mutually_exclusive_group()
     agent_selection.add_argument("--agent", type=str, default=None, help="select authoritative named agent folder")
     agent_selection.add_argument("--create-agent", type=str, help="create a new owned named agent home")
@@ -114,6 +127,12 @@ def main() -> None:
     parser.add_argument("--export-output", type=str, help="new Markdown file for --export-conversation")
 
     args = parser.parse_args()
+    if bench is not None:
+        try:
+            litebench_mode.check_args(args)
+            litebench_mode.prepare(bench)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     if (args.owner or args.memory) and (args.agent or args.create_agent):
         # First, so --create-agent's own requirements do not answer for a combination
         # that is refused for a different reason.
@@ -286,8 +305,9 @@ def main() -> None:
             initial_thinking=args.reasoning_effort or args.thinking_level,
             launch_options=launch_options,
             mcp_servers=mcp_servers,
-            mcp_lazy=args.mcp_start == "lazy",
-            tool_profile=args.tool_profile or ("autonomous" if args.rpc else None),
+            mcp_lazy=args.mcp_start == "lazy" and bench is None,
+            tool_profile=args.tool_profile or ("autonomous" if args.rpc or bench else None),
+            bench=bench,
             plan_mode=args.mode == "plan",
             convo_id=args.convo,
             agent_session=agent_session,
