@@ -83,11 +83,6 @@ def main() -> None:
         import json
         print(json.dumps(litebench_mode.info()))
         return
-    try:
-        bench = litebench_mode.prescan(sys.argv[1:])  # before anything imports litetui.paths
-    except ValueError as exc:
-        print(f"litetui: {exc}", file=sys.stderr)
-        raise SystemExit(2) from None
 
     parser = _LaunchParser(
         prog="litetui",
@@ -104,6 +99,10 @@ def main() -> None:
             print_traceback(kind, exc, trace)
 
         sys.excepthook = report
+    try:
+        bench = litebench_mode.prescan(sys.argv[1:])  # before anything imports litetui.paths
+    except ValueError as exc:
+        parser.error(str(exc))
     parser.add_argument("--version", "-V", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--rpc", action="store_true", help="headless JSONL-over-stdio mode")
     from litetui.llm_backend import BACKEND_NAMES

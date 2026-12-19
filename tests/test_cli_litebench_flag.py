@@ -50,6 +50,19 @@ def test_the_mode_and_its_config_come_together(tmp_path, args, reason):
     assert r.returncode == 2 and reason in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("changes, more, reason", [
+    ({"schema": "litebench.bench-config/9"}, [], "this LiteTUI reads"),
+    ({}, ["--load-model"], "--load-model cannot be used"),
+])
+def test_the_program_that_opened_the_terminal_is_told_why(tmp_path, changes, more, reason):
+    """The pane of a contestant closes with it; the file (T1475) is how the host learns the reason."""
+    told = tmp_path / "why.txt"
+    r = run_cli(*argv(config(tmp_path / "run", **changes), URL), *more, home=tmp_path / "home",
+                env={"LITETUI_LAUNCH_REFUSAL_FILE": str(told)})
+    assert r.returncode == 2 and reason in r.stderr, r.stderr
+    assert reason in told.read_text(encoding="utf-8")
+
+
 def test_a_shortened_flag_cannot_start_the_mode_without_its_isolation(tmp_path):
     args = argv(config(tmp_path / "run"), URL)
     # prescan reads only the full names. argparse takes unique short forms, and --mod is not one.
