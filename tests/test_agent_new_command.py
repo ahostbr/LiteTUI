@@ -79,8 +79,8 @@ def test_an_existing_agent_is_not_recreated(seat):
 
 @pytest.mark.parametrize('what,fragment', [
     ({'_chat_running': lambda: True}, 'current turn'),
-    ({'_rpc': True}, 'hand-launched'),
-    ({'_spawned_marker': True}, 'hand-launched'),
+    ({'_rpc': True}, 'keeps its agent'),
+    ({'_spawned_marker': True}, 'keeps its agent'),
 ])
 def test_guards(seat, what, fragment):
     app = _app(seat)

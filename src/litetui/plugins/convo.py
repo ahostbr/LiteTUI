@@ -77,7 +77,9 @@ def _create_agent_and_relaunch(app, arg: str) -> None:
         return
     session = getattr(app, "_agent_session", None)
     if session is None or getattr(app, "_rpc", False) or getattr(app, "_spawned_marker", False):
-        app.system_message("/agent-new is for a hand-launched window; a spawned or headless seat keeps its agent.")
+        app.system_message("This terminal is an agent-spawned or headless seat, so it keeps its agent. To make a new "
+                           "agent, open a new LiteTUI terminal yourself (the + on a terminal pane) and run "
+                           "/agent-new NAME there.")
         return
     authority = session.authority
     model = authority.model
@@ -138,7 +140,8 @@ def _switch_window_to(app, agent_name: str, conversation_id: str | None) -> None
         app.system_message("Finish or stop the current turn before switching agents.")
         return
     if getattr(app, "_rpc", False) or getattr(app, "_spawned_marker", False):
-        app.system_message("Switching agents is for a hand-launched window; a spawned or headless seat keeps its agent.")
+        app.system_message("This terminal is an agent-spawned or headless seat, so it keeps its agent. To switch "
+                           "agents, open a new LiteTUI terminal yourself (the + on a terminal pane) and do it there.")
         return
     argv = [sys.executable, "-m", "litetui.cli", "--agent", agent_name]
     if conversation_id is not None:
