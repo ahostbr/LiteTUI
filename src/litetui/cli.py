@@ -19,6 +19,31 @@ import os
 import sys
 
 
+def _hand_over_refusal(target: str, reason: str) -> None:
+    """Leave why this launch ended in `target`, for the program that opened this terminal.
+
+    A spawned seat's terminal closes with its process, so the printed error is gone within a few
+    dozen milliseconds (T1475). Best effort: it never replaces or hides the printed error.
+    """
+    try:
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        part.write_text(reason, encoding="utf-8")
+        os.replace(part, path)  # the reader never sees half a reason
+    except (OSError, ValueError):
+        pass
+
+
+class _LaunchParser(argparse.ArgumentParser):
+    refusal_file: str | None = None
+
+    def error(self, message):
+        if self.refusal_file:
+            _hand_over_refusal(self.refusal_file, message)
+        super().error(message)
+
+
 def main() -> None:
     # Fast path for probes: --version / -V print and exit before app.py (and its
     # Textual import) is ever loaded.
@@ -53,11 +78,21 @@ def main() -> None:
         list_models_main(sys.argv[2:])
         return
 
-    parser = argparse.ArgumentParser(
+    parser = _LaunchParser(
         prog="litetui",
         description="LiteTUI — a terminal interface for local LLMs",
         add_help=True,
     )
+    # Taken out of the environment, so nothing this seat starts writes there for it.
+    parser.refusal_file = os.environ.pop("LITETUI_LAUNCH_REFUSAL_FILE", None)
+    if parser.refusal_file:
+        print_traceback = sys.excepthook
+
+        def report(kind, exc, trace):
+            _hand_over_refusal(parser.refusal_file, f"{kind.__name__}: {exc}")
+            print_traceback(kind, exc, trace)
+
+        sys.excepthook = report
     parser.add_argument("--version", "-V", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--rpc", action="store_true", help="headless JSONL-over-stdio mode")
     from litetui.llm_backend import BACKEND_NAMES
