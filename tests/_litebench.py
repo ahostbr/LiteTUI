@@ -52,6 +52,7 @@ class FakeOpenAI:
         self.replies = replies or [lambda body: [text("ok"), done("stop"), usage(5, 1)]]
         self.chats: list[dict] = []
         self.paths: list[str] = []
+        self.sent_ms: list[float | None] = []  # first to last token of each reply, as really sent
         self.open_now = self.open_most = 0
         self._lock = threading.Lock()
         fake = self
@@ -89,15 +90,21 @@ class FakeOpenAI:
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
+                due = time.perf_counter()
+                sent = []
                 for step in steps:
                     if isinstance(step, (int, float)):
-                        wait(step)
+                        due += step  # against the clock, so late wake-ups do not add up
+                        time.sleep(max(0, due - time.perf_counter()))
                     elif step == "BREAK":
                         self.close_connection = True
                         self.connection.close()
                         return
                     else:
                         self._chunk("data: " + json.dumps(step) + "\n\n")
+                        if step["choices"] and not step["choices"][0]["finish_reason"]:
+                            sent.append(time.perf_counter())
+                fake.sent_ms.append((sent[-1] - sent[0]) * 1000 if sent else None)
                 self._chunk("data: [DONE]\n\n")
                 self.wfile.write(b"0\r\n\r\n")
 
@@ -115,6 +122,7 @@ class FakeOpenAI:
                 self.wfile.write(raw)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.handle_error = lambda *args: None  # the client hanging up is not news
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -122,15 +130,6 @@ class FakeOpenAI:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
-
-
-def wait(seconds: float) -> None:
-    """time.sleep is off by up to 16 ms on Windows; the timing tests need better."""
-    end = time.perf_counter() + seconds
-    if seconds > 0.03:
-        time.sleep(seconds - 0.02)
-    while time.perf_counter() < end:
-        pass
 
 
 def _delta(delta, finish=None, **more):

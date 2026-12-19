@@ -14,13 +14,16 @@ and `prescan` has to set LITETUI_DATA_ROOT before that.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 CONFIG_SCHEMA = "litebench.bench-config/1"
+SNAPSHOT_SCHEMA = "litebench.litetui-snapshot/1"
 
 _KEYS = {
     "schema", "run_id", "system_prompt", "mcp", "tools_allow", "settings", "budgets",
@@ -59,6 +62,9 @@ PLUGINS_OFF = frozenset({
 #: Budget name -> the setting that enforces it. The others are the caller's to enforce.
 _BUDGET_SETTINGS = {"max_turns": "tool_iterations", "max_output_tokens": "max_tokens_tools"}
 _BUDGETS = {*_BUDGET_SETTINGS, "max_wall_s"}
+
+_SAMPLING = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty", "frequency_penalty",
+             "seed", "stop")
 
 #: Flags that start a server, load a model, or bring in an identity or a prompt of their own.
 _REFUSED_FLAGS = {
@@ -249,3 +255,132 @@ def request_messages(launch: BenchLaunch, conversation: list[dict]) -> list[dict
     from litetui.turn_engine import with_valid_tool_arguments
     rest = [m for m in conversation if m.get("role") != "system"]
     return with_valid_tool_arguments([{"role": "system", "content": launch.system_prompt}, *rest])
+
+
+# ── What the run really had ─────────────────────────────────────────────────────────────────────
+
+
+def build_snapshot(app: Any) -> dict[str, Any]:
+    """What this contestant runs with, read from the running app and not from the config."""
+    from litetui.version import __version__
+    launch: BenchLaunch = app._bench
+    offered = app._all_tools()
+    sent = app._effective_request_overrides()
+    return {
+        "schema": SNAPSHOT_SCHEMA,
+        "run_id": launch.run_id,
+        "litetui_version": __version__,
+        "backend": app.backend.name,
+        "base_url": app.backend.base_url(),
+        "model": app.model_id,
+        "thinking_level": app.thinking_level,
+        "sampling": {name: sent[name] for name in _SAMPLING if sent.get(name) is not None},
+        "sampling_not_sent": [n for n in _SAMPLING if launch.settings.get(n) is not None and sent.get(n) is None],
+        "max_output_tokens": app.settings.max_tokens_tools,
+        "max_turns": app.settings.tool_iterations,
+        "budgets": launch.budgets,
+        "budgets_enforced_here": sorted(launch.budgets.keys() & _BUDGET_SETTINGS.keys()),
+        "tools_offered": [spec["function"]["name"] for spec in offered],
+        "tools_missing": missing_tools(launch, offered),
+        "mcp_servers": sorted(app.mcp.servers),
+        "prompt_sha256": hashlib.sha256(launch.system_prompt.encode()).hexdigest(),
+        "prompt_chars": len(launch.system_prompt),
+        "plugins_off": sorted(PLUGINS_OFF),
+        "settings_fixed": FORCED,
+        "launch_error": app._cli_launch_error,
+    }
+
+
+def announce(app: Any) -> None:
+    """Write the snapshot, whole or not at all, and tell the host. Once per launch."""
+    if app._bench_announced:
+        return
+    app._bench_announced = True
+    snapshot = build_snapshot(app)
+    path = app._bench.snapshot_out
+    part = path.with_name(path.name + ".part")
+    _write(part, snapshot)
+    os.replace(part, path)
+    app._rpc_emit({"type": "litebench.ready", "snapshot": snapshot})
+
+
+# ── One measured request ────────────────────────────────────────────────────────────────────────
+
+
+async def bench_request(app: Any, command: dict[str, Any]) -> None:
+    """Send one streamed request and report when its tokens came.
+
+    The messages go out as they are: no history, no prompt of ours, no tools. The clock runs here,
+    next to the socket, so the pipe to the host is not part of the measurement. Rates are left to
+    the host, which works them out the same way for every route.
+
+    Never raises: a failure is a sample with `error`. Sent once: a quiet retry would be timed as
+    one slow request.
+    """
+    from litetui import model_transport
+
+    started_at = time.time()
+    start = time.perf_counter()
+    first = first_content = last = None
+    content: list[str] = []
+    reasoning: list[str] = []
+    usage = timings = finish = error = None
+    deltas = 0
+    optional = {k: command[k] for k in ("max_tokens", "seed") if command.get(k) is not None}
+    try:
+        checked = model_transport.for_app(app)
+        if type(checked) is not model_transport.OpenAITransport:
+            raise ValueError(f"the {app.backend.name} backend cannot be measured this way")
+        transport = model_transport.OpenAITransport(app.client.with_options(max_retries=0), backend=app.backend)
+        start = time.perf_counter()
+        stream = await transport.create(
+            model=app.model_id, messages=command["messages"], temperature=command["temperature"], stream=True,
+            stream_options={"include_usage": True}, **optional)
+        async for chunk in stream:
+            now = time.perf_counter()
+            if chunk.usage is not None:
+                usage = chunk.usage.model_dump(exclude_none=True)
+            timings = (chunk.model_extra or {}).get("timings") or timings
+            if not chunk.choices:
+                continue
+            finish = chunk.choices[0].finish_reason or finish
+            delta = chunk.choices[0].delta
+            extra = delta.model_extra or {}
+            text = delta.content or ""
+            thought = extra.get("reasoning_content") or extra.get("reasoning") or ""
+            if not text and not thought:
+                continue
+            first = first if first is not None else now
+            last = now
+            if text:
+                first_content = first_content if first_content is not None else now
+                content.append(text)
+            if thought:
+                reasoning.append(thought)
+            deltas += 1
+    except Exception as exc:  # noqa: BLE001 - every failure is a sample that says so
+        error = f"{type(exc).__name__}: {exc}"
+    end = time.perf_counter()
+
+    def ms(at: float | None, since: float | None = start) -> float | None:
+        return None if at is None or since is None else (at - since) * 1000
+
+    app._rpc_emit({
+        "type": "bench.sample", "id": command.get("id"), "t_start_ms": started_at * 1000,
+        "ttft_ms": ms(first), "first_content_ms": ms(first_content), "decode_ms": ms(last, first),
+        "total_ms": ms(end), "usage": usage, "timings": timings, "deltas": deltas,
+        "finish_reason": finish, "content": "".join(content), "reasoning": "".join(reasoning), "error": error,
+    })
+
+
+def request_refusal(app: Any, command: dict[str, Any]) -> str | None:
+    """Why this `bench.request` cannot be sent; None when it can."""
+    if getattr(app, "_bench", None) is None:
+        return "bench.request needs --mode litebench"
+    if app._cli_launch_error or not app._bench_announced:
+        return app._cli_launch_error or "not ready yet; wait for litebench.ready"
+    if not isinstance(command.get("messages"), list) or not command["messages"]:
+        return "messages must be a list"
+    if not isinstance(command.get("temperature"), (int, float)):
+        return "temperature must be a number"
+    return None

@@ -1658,6 +1658,10 @@ class LiteTUI(App):
         #: `--mode litebench` (litebench_mode.BenchLaunch), or None. Set once, never saved.
         self._bench = bench
         self._bench_tools_settled = asyncio.Event()
+        self._bench_announced = False
+        #: Every event, one JSON line each, for a host that cannot read a visible TUI's stdout.
+        self._bench_events = (open(bench.events_out, "a", encoding="utf-8", buffering=1)
+                              if bench is not None and bench.events_out else None)
         self.last_recap = None
         self._now_turn_active_at: float | None = None
         self._retry_wait_token: object | None = None
@@ -6461,6 +6465,8 @@ class LiteTUI(App):
             self._rpc_turn_starts = getattr(self, "_rpc_turn_starts", 0) + 1
             self._now_turn_active_at = self._active_turn_started_at
             self._paint_now()
+        if getattr(self, "_bench_events", None) is not None:
+            self._bench_events.write(json.dumps(data, default=str) + "\n")
         if not self._rpc:
             return
         from litetui.rpc import rpc_emit
@@ -6629,6 +6635,8 @@ class LiteTUI(App):
             "tool_profile_requested": getattr(self, "_cli_tool_profile", None) or None,
         })
         self._rpc_ready_sent = True
+        if getattr(self, "_bench", None) is not None:
+            litebench_mode.announce(self)
 
     def _resume_cli_convo(self) -> bool:
         """`--convo <id>`: resume that conversation instead of the fresh one.
@@ -6811,6 +6819,8 @@ class LiteTUI(App):
                     self._cli_launch_error = f"Bench tools are missing: {', '.join(missing)}; nothing was sent"
                     self._system(self._cli_launch_error)
                     return
+                if not self._rpc:  # a headless run announces itself after `ready`
+                    litebench_mode.announce(self)
             # Launch role/method already belongs to the one host system message.
             if self._first_prompt:
                 await self._ensure_chat_ready(timeout=15.0)
@@ -6823,6 +6833,8 @@ class LiteTUI(App):
             self._cli_launch_error = f'Launch configuration failed: {exc}'
             raise
         finally:
+            if getattr(self, "_bench", None) is not None and self._cli_launch_error and not self._rpc:
+                litebench_mode.announce(self)  # the host must hear about a launch that failed
             done = getattr(self, '_cli_args_done', None)
             if done is not None:
                 done.set()
