@@ -19,7 +19,16 @@ URL = "http://127.0.0.1:9/v1"
 def test_a_host_can_ask_whether_this_litetui_has_the_mode(tmp_path):
     r = run_cli("--litebench-info", home=tmp_path)
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == {"ok": True, "schema": "litebench.bench-config/1", "version": __version__}
+    standard = Settings()
+    assert json.loads(r.stdout) == {
+        "ok": True, "schema": "litebench.bench-config/1", "version": __version__,
+        "limits": {"tool_iterations": standard.tool_iterations, "max_tokens_tools": standard.max_tokens_tools}}
+
+
+def test_a_host_learns_the_limits_the_user_works_with(tmp_path):
+    (tmp_path / "settings.json").write_text('{"tool_iterations": 300, "max_tokens_tools": 20000}', encoding="utf-8")
+    r = run_cli("--litebench-info", home=tmp_path, env={"LITETUI_DATA_ROOT": str(tmp_path)})
+    assert json.loads(r.stdout)["limits"] == {"tool_iterations": 300, "max_tokens_tools": 20000}, r.stderr
 
 
 @pytest.mark.parametrize("more, reason", [

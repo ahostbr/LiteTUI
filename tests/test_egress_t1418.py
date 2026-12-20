@@ -355,6 +355,45 @@ def test_ordinary_commands_pass_the_scan(command):
     assert scan("powershell", {"command": command}) is None, command
 
 
+SHORT = f"{CN_V4.packed[0]}.{int(CN_V4) & 0xFFFFFF}"      # the same address in two parts
+#: Reads like a price, and is 120.0.0.50 to the socket layer, which the data holds.
+PRICE = "120.50"
+
+
+def test_a_price_is_an_address_only_where_a_host_stands():
+    assert policy().check_ip(PRICE).blocked and policy().check_ip(SHORT).blocked   # else this proves nothing
+
+
+@pytest.mark.parametrize("text", [
+    "rows = [('2024-01-05', 'Widget', 120.50), ('2024-01-09', 'Gadget', 89.99)]",
+    "rows = [['2024-01-05', 'Widget', '120.50']]",
+    "echo 2024-01-05,Widget,120.50 >> sales.csv",
+    "python -c \"print(120.50 * 3)\"",
+    "price=120.50",
+    "total: 120.50 EUR, version 120.5, step 1.0.3",
+])
+def test_numbers_in_a_command_are_not_addresses(text):
+    assert egress_guard.scan_text(text, policy()) is None
+
+
+@pytest.mark.parametrize("text", [
+    "curl {}", "curl -s http://{}/x", "ssh root@{}", "ping -n 1 {}", "nc {} 22", "curl {}:8080/a",
+    "curl -x {}:3128 http://good.test/", "curl --proxy={}:3128 http://good.test/",
+    "HTTPS_PROXY={}:3128 python get.py", "$env:HTTP_PROXY = '{}:3128'", "python get.py --host={}",
+    "import socket; socket.create_connection(('{}', 80))", "s.connect((\"{}\", 80))",
+    "(New-Object Net.Sockets.TcpClient('{}', 80))", "http.client.HTTPConnection('{}')",
+])
+@pytest.mark.parametrize("short", [PRICE, SHORT])
+def test_a_short_address_is_read_where_a_host_stands(text, short):
+    v = egress_guard.scan_text(text.format(short), policy())
+    assert v is not None and v.blocked, text
+
+
+@pytest.mark.parametrize("text", ["x = '{}'", "echo {} >> hosts.txt", "# see {}"])
+def test_four_parts_stay_an_address_anywhere(text):
+    assert egress_guard.scan_text(text.format(CN_V4), policy()).blocked
+
+
 def test_the_scan_reads_urls_in_any_network_tool_but_never_prose_or_file_bodies():
     assert scan("chrome", {"action": "nav", "url": "https://baidu.cn/"}, CHROME_POLICY)
     assert scan("mcp__x__fetch", {"opts": {"endpoint": "cn-one.test"}}, MCP_UNKNOWN_POLICY)

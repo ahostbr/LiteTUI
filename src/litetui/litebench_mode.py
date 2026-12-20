@@ -91,9 +91,16 @@ class BenchLaunch:
 
 
 def info() -> dict[str, Any]:
-    """What `--litebench-info` prints: how a host learns that this LiteTUI has the mode."""
+    """What `--litebench-info` prints: how a host learns that this LiteTUI has the mode.
+
+    `limits` are the user's own settings. The mode itself does not read them, so the host sends them
+    back as budgets: a benchmark then stops where LiteTUI would stop in the user's daily work.
+    """
+    from litetui.settings import load
     from litetui.version import __version__
-    return {"ok": True, "schema": CONFIG_SCHEMA, "version": __version__}
+    settings = load()
+    return {"ok": True, "schema": CONFIG_SCHEMA, "version": __version__,
+            "limits": {name: getattr(settings, name) for name in _BUDGET_SETTINGS.values()}}
 
 
 def prescan(argv: list[str]) -> BenchLaunch | None:

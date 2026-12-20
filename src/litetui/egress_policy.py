@@ -105,6 +105,11 @@ def parse_ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     return parse_v4_loose(t)
 
 
+def has_four_parts(text: str) -> bool:
+    """`1.2.3.4` and not `1.2`. Outside of a host's place, a shorter one is a number."""
+    return text.translate(_DOTS).count(".") == 3
+
+
 def embedded_v4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
     """IPv4 addresses an IPv6 address would actually reach: mapped, 6to4, NAT64, compatible."""
     if ip.version != 6:

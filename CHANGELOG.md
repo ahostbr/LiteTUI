@@ -18,6 +18,12 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+### Changed
+- **`litetui --litebench-info` also names the user's limits** (`tool_iterations`, `max_tokens_tools`), so a benchmark can stop where LiteTUI stops in daily work.
+
+### Fixed
+- **A price in a command is no longer taken for an address.** `120.50` in a file, a string or a calculation was read the way the socket layer reads it, as 120.0.0.50, and the command was refused. Short forms now count only where a host stands: a URL, an argument of a network command, a proxy, an option such as `--host=`, a call that connects. Addresses with four parts are checked everywhere, as before.
+
 ## [0.34.0] - 2026-12-05
 
 Engines get one-word load and unload, a Basalt pack can carry its own settings, a round that ends after thinking is continued, and a preferred model language. Parallel tool calls arrive behind a flag that is off by default. Nothing here has been checked end to end by the maintainer.

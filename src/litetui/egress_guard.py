@@ -100,6 +100,15 @@ _URL_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s'\"<>`]+")
 _HOSTLIKE_RE = re.compile(r"(?<![\w.@/\\-])([\w-]+(?:[.。．｡][\w-]+)+)(?![\w-])", re.U)
 _V6_RE = re.compile(r"(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F:.]*|::[0-9a-fA-F:.]+)")
 _SPLIT_RE = re.compile(r"[;&|\n\r]+")
+#: Places in a text where a host stands: a proxy, an option that takes one, the argument of a call
+#: that connects. There `120.50` IS an address, 120.0.0.50. Anywhere else it is a price.
+_HOST_PLACE_RES = (
+    re.compile(r"(?i)\w*proxy\w*['\"]?\s*[=:]\s*['\"]?([^\s'\",;)}]+)"),
+    re.compile(r"(?i)(?<!\S)--?[\w-]*(?:host|server|url|address|remote|registry|index|endpoint)[\w-]*="
+               r"['\"]?([^\s'\"]+)"),
+    re.compile(r"(?i)(?:connect|connect_ex|create_connection|open_connection|getaddrinfo|gethostby\w+"
+               r"|TcpClient|HTTPS?Connection|Ping|Telnet|SMTP|FTP)\s*\(+\s*['\"]([^'\"]+)"),
+)
 _URLISH_VALUE = re.compile(r"(?i)^[a-z][a-z0-9+.\-]*://\S+$")
 
 
@@ -132,7 +141,8 @@ def scan_text(text: str, policy: EgressPolicy) -> Verdict | None:
 
     URLs and the arguments of known network commands are resolved (every address checked); a bare
     name or address elsewhere in the text is matched by rule only, with no lookup, so a filename or
-    a pasted log line costs no DNS. This is a heuristic for the honest or accidental call: a built
+    a pasted log line costs no DNS. Elsewhere only four parts are an address: the socket layer reads
+    `120.50` as 120.0.0.50, but in a file or a calculation it is a number. This is a heuristic for the honest or accidental call: a built
     hostname, base64 or a script that fetches the target goes through, which is what the loopback
     proxy and the firewall script are for.
     """
@@ -160,9 +170,21 @@ def scan_text(text: str, policy: EgressPolicy) -> Verdict | None:
                 v = policy.check_host(host)
                 if v.blocked:
                     return v
+    for place in _HOST_PLACE_RES:
+        for m in place.finditer(text):
+            host = _token_host(m.group(1))
+            if "://" not in host and ep.parse_ip(host) is not None:
+                v = policy.check_ip(host)
+                if v.blocked:
+                    return v
     for m in _HOSTLIKE_RE.finditer(text):
         tok = m.group(1)
-        v = policy.check_ip(tok) if ep.parse_ip(tok) is not None else policy.check_name(tok)
+        if ep.parse_ip(tok) is None:
+            v = policy.check_name(tok)
+        elif ep.has_four_parts(tok):
+            v = policy.check_ip(tok)
+        else:
+            continue
         if v.blocked:
             return v
     for m in _V6_RE.finditer(text):
