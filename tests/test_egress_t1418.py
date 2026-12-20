@@ -392,11 +392,12 @@ def test_a_short_address_is_read_where_a_host_stands(text, short):
 
 @pytest.mark.parametrize("piece", [
     "a1B2", "proxy", "proxy=", "--host", "host-", "--a-host ", "gethostby", "connect((", "proxy   ", "x.proxy(",
-    "function(a,b){return a.connect(c)};var x=1;",
+    "function(a,b){return a.connect(c)};var x=1;", "a.",
 ])
 def test_a_long_line_does_not_hold_the_call_up(piece):
     line = "--" + piece * (60_000 // len(piece))
     started = time.perf_counter()
+    assert not egress_guard._URL_RE.search(line)
     for place in egress_guard._HOST_PLACE_RES:
         assert all(m.group(1) for m in place.finditer(line))
     assert time.perf_counter() - started < 1       # 0.02 s; without the limits 143 s for a tenth of the "proxy" line

@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from litetui import app as app_mod
 from litetui import litebench_mode
 from litetui.plugins import PluginRegistry
@@ -52,6 +54,19 @@ def test_a_tool_outside_the_list_does_not_run_even_when_the_model_names_it():
     text, ok = asyncio.run(a._execute_tool_door("one", {}))
     assert not ok and "unknown tool" in text
     assert ran == []
+
+
+def test_the_compaction_prompt_keeps_the_summary_and_drops_the_memory():
+    """On the real file: reword its "STEP 2" or its last line, and `compact_prompt` has to follow."""
+    from litetui.app import COMPACT_PROMPT
+    short = litebench_mode.compact_prompt(COMPACT_PROMPT)
+    assert all(part in short for part in ("You are about to lose", "## Goal", "## Next Steps", "<modified-files>"))
+    assert not any(part in short for part in ("STEP", "PERSIST, ", "memory.md", "handoff.md", "DO NOT CONTINUE"))
+
+
+@pytest.mark.parametrize("prompt", ["Sum it up.\n\nShort.", "Sum up.\n\nSTEP 2 \N{EM DASH} now", "Go.\n\nDO NOT CONTINUE"])
+def test_a_reworded_compaction_prompt_is_used_whole(prompt):
+    assert litebench_mode.compact_prompt(prompt) == prompt
 
 
 def test_missing_tools_are_named():

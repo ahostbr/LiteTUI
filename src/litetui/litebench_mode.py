@@ -281,9 +281,13 @@ NO_TOOL_NOW = "[not run] no tools while compacting; reply with the summary"
 
 
 def compact_prompt(prompt: str) -> str:
-    """LiteTUI's compaction prompt without its first step, saving to a memory that a bench run has not."""
+    """LiteTUI's compaction prompt without its first step, saving to a memory that a bench run has not.
+    The whole prompt when it is worded differently and that step cannot be told apart."""
     opening = prompt.partition("\n\n")[0]
-    summary = prompt.partition("STEP 2 \N{EM DASH} ")[2].partition("\n\nDO NOT CONTINUE")[0]
+    _, has_step, rest = prompt.partition("STEP 2 \N{EM DASH} ")
+    summary, has_end, _ = rest.partition("\n\nDO NOT CONTINUE")
+    if not has_step or not has_end:
+        return prompt
     return (f"{opening}\n\nDo not call a tool and do not go on with the task: you are compacting now.\n\n"
             f"{summary[:1].upper()}{summary[1:]}")
 

@@ -104,13 +104,16 @@ def test_a_full_context_is_compacted_and_the_task_goes_on(session, tmp_path):
     assert len(fake.chats) == 6
 
 
-def test_a_compaction_that_fails_is_said(session):
+@pytest.mark.parametrize("keep, reason", [(2, "failed"), (50, "already_recent")])
+def test_a_compaction_that_makes_no_room_is_said_and_nothing_goes_on(session, keep, reason):
     fake = rounds(lambda body: [done("stop"), usage(17_100, 0)])
-    rpc = session(fake, settings=FULL)
+    rpc = session(fake, settings={**FULL, "compact_keep_recent": keep})
     rpc.until("ready")
     rpc.send(type="prompt", id="p", message="Do the task.")
     assert rpc.until("turn_end")["compacting"] is True
-    assert rpc.until("compaction", timeout=30)["reason"] == "failed"
+    assert rpc.until("compaction", timeout=30)["reason"] == reason
+    with pytest.raises(AssertionError, match="no .*turn_start"):
+        rpc.until("turn_start", timeout=3)
 
 
 def test_a_host_that_does_not_ask_gets_no_compaction(session):

@@ -96,7 +96,7 @@ NET_COMMANDS = frozenset({
     "pathping", "docker", "podman", "uv", "pipx", "conda", "cargo", "go", "gh", "nuget", "dotnet",
 })
 
-_URL_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s'\"<>`]+")
+_URL_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]{0,40}://[^\s'\"<>`]+")
 _HOSTLIKE_RE = re.compile(r"(?<![\w.@/\\-])([\w-]+(?:[.。．｡][\w-]+)+)(?![\w-])", re.U)
 _V6_RE = re.compile(r"(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F:.]*|::[0-9a-fA-F:.]+)")
 _SPLIT_RE = re.compile(r"[;&|\n\r]+")
