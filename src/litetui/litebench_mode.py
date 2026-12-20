@@ -2,9 +2,9 @@
 
 A benchmark needs to know exactly what the model was given. In this mode the model receives one
 system message and one set of tools, both named by the caller's config file, and LiteTUI adds
-nothing: no skills, no memory, no fleet identity, no compaction, no turn it starts by itself. The
-data folder is new for each run, so the user's own settings and conversations are not read or
-written.
+nothing: no skills, no memory, no fleet identity, no turn it starts by itself. The data folder is new
+for each run, so the user's own settings and conversations are not read or written. What the user has
+set for daily work and should count here too, the host learns from `info` and sends back.
 
 The mode attaches to a server that is already running. It never starts one and never loads a model.
 
@@ -35,7 +35,6 @@ _REQUIRED = ("schema", "run_id", "system_prompt", "mcp", "tools_allow", "setting
 #: and refused in the config: a caller that could switch one back on would not be measuring the model.
 #: `test_every_setting_that_is_on_by_default_is_classified` fails when a new one appears.
 FORCED: dict[str, Any] = {
-    "autocompact_enabled": False,
     "auto_continue_after_thinking": False,
     "wake_after_compact": False,
     "clear_screen_after_compact": False,
@@ -52,6 +51,9 @@ FORCED: dict[str, Any] = {
     "user_name_asked": True,
 }
 
+#: Off unless the caller asks for it, as `info` tells it to when the user works with it.
+UNASKED: dict[str, Any] = {"autocompact_enabled": False}
+
 #: Plugins that start turns or background work by themselves, or (tool_search) hold tools back until
 #: the model asks for them. The rest only add tools and commands, and `tools_allow` covers those.
 #: `test_every_plugin_that_starts_something_is_classified` fails when a new one appears.
@@ -62,6 +64,14 @@ PLUGINS_OFF = frozenset({
 #: Budget name -> the setting that enforces it. The others are the caller's to enforce.
 _BUDGET_SETTINGS = {"max_turns": "tool_iterations", "max_output_tokens": "max_tokens_tools"}
 _BUDGETS = {*_BUDGET_SETTINGS, "max_wall_s"}
+
+#: How hard the user lets a model think, and what happens when the context is full.
+_WORKING_SETTINGS = (
+    "thinking_level", "lmstudio_graded_thinking_models", "ninfer_thinking_budget",
+    "strata_reasoning_budget_tokens", "strata_thinking_floor",
+    "autocompact_enabled", "autocompact_at_percent", "compact_max_tokens", "compact_max_tool_iters",
+    "compact_keep_recent", "compact_keep_recent_tokens", "compact_chunk_tokens", "compact_thinking_level",
+)
 
 _SAMPLING = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty", "frequency_penalty",
              "seed", "stop")
@@ -94,13 +104,15 @@ def info() -> dict[str, Any]:
     """What `--litebench-info` prints: how a host learns that this LiteTUI has the mode.
 
     `limits` are the user's own settings. The mode itself does not read them, so the host sends them
-    back as budgets: a benchmark then stops where LiteTUI would stop in the user's daily work.
+    back, the first two as budgets and the rest as settings: a benchmark then thinks, compacts and
+    stops as LiteTUI does in the user's daily work. One that is not set is left out.
     """
     from litetui.settings import load
     from litetui.version import __version__
     settings = load()
     return {"ok": True, "schema": CONFIG_SCHEMA, "version": __version__,
-            "limits": {name: getattr(settings, name) for name in _BUDGET_SETTINGS.values()}}
+            "limits": {name: value for name in (*_BUDGET_SETTINGS.values(), *_WORKING_SETTINGS)
+                       if (value := getattr(settings, name)) is not None}}
 
 
 def prescan(argv: list[str]) -> BenchLaunch | None:
@@ -242,7 +254,7 @@ def check_args(args: Any) -> None:
 def prepare(launch: BenchLaunch) -> None:
     """Write the run's own settings.json and mcp.json."""
     launch.data_root.mkdir(parents=True, exist_ok=True)
-    settings = {**launch.settings, **FORCED, "mcp_enabled": bool(launch.mcp),
+    settings = {**UNASKED, **launch.settings, **FORCED, "mcp_enabled": bool(launch.mcp),
                 "plugins_disabled": sorted(PLUGINS_OFF)}
     _write(launch.data_root / "settings.json", settings)
     _write(launch.data_root / "mcp.json", {"mcpServers": launch.mcp})
@@ -262,6 +274,18 @@ def request_messages(launch: BenchLaunch, conversation: list[dict]) -> list[dict
     from litetui.turn_engine import with_valid_tool_arguments
     rest = [m for m in conversation if m.get("role") != "system"]
     return with_valid_tool_arguments([{"role": "system", "content": launch.system_prompt}, *rest])
+
+
+#: The answer to a tool call while compacting. It must not run: it would count as the model's work.
+NO_TOOL_NOW = "[not run] no tools while compacting; reply with the summary"
+
+
+def compact_prompt(prompt: str) -> str:
+    """LiteTUI's compaction prompt without its first step, saving to a memory that a bench run has not."""
+    opening = prompt.partition("\n\n")[0]
+    summary = prompt.partition("STEP 2 \N{EM DASH} ")[2].partition("\n\nDO NOT CONTINUE")[0]
+    return (f"{opening}\n\nDo not call a tool and do not go on with the task: you are compacting now.\n\n"
+            f"{summary[:1].upper()}{summary[1:]}")
 
 
 # ── What the run really had ─────────────────────────────────────────────────────────────────────
@@ -285,6 +309,7 @@ def build_snapshot(app: Any) -> dict[str, Any]:
         "sampling_not_sent": [n for n in _SAMPLING if launch.settings.get(n) is not None and sent.get(n) is None],
         "max_output_tokens": app.settings.max_tokens_tools,
         "max_turns": app.settings.tool_iterations,
+        "autocompact_at_percent": app.settings.autocompact_at_percent if app.settings.autocompact_enabled else None,
         "budgets": launch.budgets,
         "budgets_enforced_here": sorted(launch.budgets.keys() & _BUDGET_SETTINGS.keys()),
         "tools_offered": [spec["function"]["name"] for spec in offered],

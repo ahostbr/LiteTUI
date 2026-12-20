@@ -10943,7 +10943,9 @@ class LiteTUI(App):
                     if pct is not None
                     else "[pausing to compact between tool iterations]"
                 )
-            self._emit_turn_end("cancelled", final_turn_tps, final_turn_tps_source)
+            # `compacting`: a host must not take this for the end of the task. A `compaction` follows; after
+            # "compacted" the turn goes on.
+            self._emit_turn_end("cancelled", final_turn_tps, final_turn_tps_source, compacting=True)
             self._interrupted_compact_resume = (self.backend, self.convo_id, self._active_turn_started_at)
             self.call_after_refresh(self._maybe_autocompact)
             return
@@ -11791,6 +11793,9 @@ class LiteTUI(App):
         chunked = chunk_budget > 0 and head_tokens > chunk_budget
 
         compact_prompt = self._ordinary_prompt_text("compact", fresh=True)
+        bench = getattr(self, "_bench", None)
+        if bench is not None:
+            compact_prompt = litebench_mode.compact_prompt(compact_prompt)
         compact_started = time.perf_counter()
         trigger_tokens = self.ctx_used
         trigger_exact = LiteTUI._ctx_exact(self)
@@ -12258,6 +12263,8 @@ class LiteTUI(App):
                     ok = True
                     if self._stop_requested:
                         result, ok = "[cancelled] not executed — turn stopped", False
+                    elif bench is not None:
+                        result, ok = litebench_mode.NO_TOOL_NOW, False
                     else:
                         try:
                             fargs = json.loads(slot["arguments"] or "{}")
@@ -12348,6 +12355,10 @@ class LiteTUI(App):
                 + (f"\nStore writes that DID land: {', '.join(writes)}" if writes else "")
             )
             self._autocompact_failed_at = self.ctx_used
+            self._emit_compaction("failed",
+                                  tokens_before=self.ctx_used,
+                                  tokens_before_exact=LiteTUI._ctx_exact(self),
+                                  kept_recent=len(tail))
             return
 
         # T1460: the summary the pair carries ends with BOTH file blocks —

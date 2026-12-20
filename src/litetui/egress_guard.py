@@ -102,12 +102,14 @@ _V6_RE = re.compile(r"(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F:.]*|::[0
 _SPLIT_RE = re.compile(r"[;&|\n\r]+")
 #: Places in a text where a host stands: a proxy, an option that takes one, the argument of a call
 #: that connects. There `120.50` IS an address, 120.0.0.50. Anywhere else it is a price.
+#: Every repeat before the host has a limit: without one, a long run of letters is read again from each
+#: letter, and a base64 line or a minified file in a command holds the tool call up for minutes.
 _HOST_PLACE_RES = (
-    re.compile(r"(?i)\w*proxy\w*['\"]?\s*[=:]\s*['\"]?([^\s'\",;)}]+)"),
-    re.compile(r"(?i)(?<!\S)--?[\w-]*(?:host|server|url|address|remote|registry|index|endpoint)[\w-]*="
+    re.compile(r"(?i)proxy\w{0,40}['\"]?\s{0,9}[=:]\s{0,9}['\"]?([^\s'\",;)}]+)"),
+    re.compile(r"(?i)(?<!\S)--?[\w-]{0,40}(?:host|server|url|address|remote|registry|index|endpoint)[\w-]{0,40}="
                r"['\"]?([^\s'\"]+)"),
-    re.compile(r"(?i)(?:connect|connect_ex|create_connection|open_connection|getaddrinfo|gethostby\w+"
-               r"|TcpClient|HTTPS?Connection|Ping|Telnet|SMTP|FTP)\s*\(+\s*['\"]([^'\"]+)"),
+    re.compile(r"(?i)(?:connect|connect_ex|create_connection|open_connection|getaddrinfo|gethostby\w{1,40}"
+               r"|TcpClient|HTTPS?Connection|Ping|Telnet|SMTP|FTP)\s{0,9}\({1,9}\s{0,9}['\"]([^'\"]+)"),
 )
 _URLISH_VALUE = re.compile(r"(?i)^[a-z][a-z0-9+.\-]*://\S+$")
 

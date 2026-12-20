@@ -68,6 +68,60 @@ def test_the_model_gets_the_bench_prompt_and_tools_and_nothing_else(session, tmp
     assert checkout() == before  # the run left nothing in LiteTUI's own folder
 
 
+#: A window of 20,000 tokens, shortened at 80%. Its third reply says that 17,000 are used.
+FULL = {"temperature": 0, "thinking_level": "high", "custom_context_length": 20_000, "autocompact_enabled": True,
+        "autocompact_at_percent": 80, "compact_keep_recent": 2, "compact_thinking_level": "low"}
+
+
+def rounds(*then):
+    use = [lambda body, n=n: [call("mcp__bench__alpha"), done("tool_calls"), usage(n, 2)] for n in (900, 1800, 17_000)]
+    return FakeOpenAI([*use, *then])
+
+
+def test_a_full_context_is_compacted_and_the_task_goes_on(session, tmp_path):
+    fake = rounds(lambda body: [call("mcp__bench__alpha"), done("tool_calls"), usage(17_100, 2)],
+                  lambda body: [text("## Goal\nTHE SUMMARY"), done("stop"), usage(17_200, 9)],
+                  lambda body: [text("finished"), done("stop"), usage(950, 2)])
+    rpc = session(fake, settings=FULL)
+    rpc.until("ready")
+    rpc.send(type="prompt", id="p", message="Do the task.")
+    assert rpc.until("turn_end")["compacting"] is True
+    assert rpc.until("compaction")["reason"] == "compacted"
+    end = rpc.until("turn_end")
+    assert end["stopReason"] == "stop" and "compacting" not in end
+
+    assert [c["reasoning_effort"] for c in fake.chats] == ["high"] * 3 + [fake.chats[3]["reasoning_effort"]] * 2 + ["high"]
+    asked = fake.chats[3]["messages"][-1]["content"]
+    assert "reply ONLY with the structured summary" in asked.replace("Reply", "reply")
+    assert "STEP" not in asked and "memory.md" not in asked and "PERSIST" not in asked
+    # A tool called while compacting neither runs nor counts as one of the model's calls.
+    assert (tmp_path / "run" / "calls.txt").read_text(encoding="utf-8").split() == ["alpha"] * 3
+    assert sum(e["type"] == "tool_call" for e in rpc.events) == 3
+    assert "[not run]" in fake.chats[4]["messages"][-1]["content"]
+    last = fake.chats[-1]["messages"]
+    assert [m["content"] for m in last if m["role"] == "system"] == [PROMPT]
+    assert any("THE SUMMARY" in str(m["content"]) for m in last) and len(last) < len(fake.chats[3]["messages"])
+    assert len(fake.chats) == 6
+
+
+def test_a_compaction_that_fails_is_said(session):
+    fake = rounds(lambda body: [done("stop"), usage(17_100, 0)])
+    rpc = session(fake, settings=FULL)
+    rpc.until("ready")
+    rpc.send(type="prompt", id="p", message="Do the task.")
+    assert rpc.until("turn_end")["compacting"] is True
+    assert rpc.until("compaction", timeout=30)["reason"] == "failed"
+
+
+def test_a_host_that_does_not_ask_gets_no_compaction(session):
+    fake = rounds(lambda body: [text("finished"), done("stop"), usage(17_100, 2)])
+    rpc = session(fake, settings={k: v for k, v in FULL.items() if k != "autocompact_enabled"})
+    rpc.until("ready")
+    rpc.send(type="prompt", id="p", message="Do the task.")
+    assert rpc.until("turn_end")["stopReason"] == "stop"
+    assert not any(e["type"] == "compaction" for e in rpc.events) and len(fake.chats) == 4
+
+
 def test_without_the_mode_the_same_probe_sees_litetuis_own_prompt_and_tools(tmp_path):
     """The control: if this saw the bench prompt too, the test above would prove nothing."""
     data = tmp_path / "data"

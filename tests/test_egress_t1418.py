@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -379,7 +380,7 @@ def test_numbers_in_a_command_are_not_addresses(text):
 @pytest.mark.parametrize("text", [
     "curl {}", "curl -s http://{}/x", "ssh root@{}", "ping -n 1 {}", "nc {} 22", "curl {}:8080/a",
     "curl -x {}:3128 http://good.test/", "curl --proxy={}:3128 http://good.test/",
-    "HTTPS_PROXY={}:3128 python get.py", "$env:HTTP_PROXY = '{}:3128'", "python get.py --host={}",
+    "HTTPS_PROXY={}:3128 python get.py", "proxy: '{}'", "my_proxy_url = {}", "$env:HTTP_PROXY = '{}:3128'", "python get.py --host={}",
     "import socket; socket.create_connection(('{}', 80))", "s.connect((\"{}\", 80))",
     "(New-Object Net.Sockets.TcpClient('{}', 80))", "http.client.HTTPConnection('{}')",
 ])
@@ -387,6 +388,18 @@ def test_numbers_in_a_command_are_not_addresses(text):
 def test_a_short_address_is_read_where_a_host_stands(text, short):
     v = egress_guard.scan_text(text.format(short), policy())
     assert v is not None and v.blocked, text
+
+
+@pytest.mark.parametrize("piece", [
+    "a1B2", "proxy", "proxy=", "--host", "host-", "--a-host ", "gethostby", "connect((", "proxy   ", "x.proxy(",
+    "function(a,b){return a.connect(c)};var x=1;",
+])
+def test_a_long_line_does_not_hold_the_call_up(piece):
+    line = "--" + piece * (60_000 // len(piece))
+    started = time.perf_counter()
+    for place in egress_guard._HOST_PLACE_RES:
+        assert all(m.group(1) for m in place.finditer(line))
+    assert time.perf_counter() - started < 1       # 0.02 s; without the limits 143 s for a tenth of the "proxy" line
 
 
 @pytest.mark.parametrize("text", ["x = '{}'", "echo {} >> hosts.txt", "# see {}"])

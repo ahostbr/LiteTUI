@@ -19,7 +19,8 @@ fails if this file's top released heading disagrees with it.
 ## [Unreleased]
 
 ### Changed
-- **`litetui --litebench-info` also names the user's limits** (`tool_iterations`, `max_tokens_tools`), so a benchmark can stop where LiteTUI stops in daily work.
+- **`litetui --litebench-info` also names the user's limits** (turns, reply tokens, thinking, compaction), so a benchmark can think, compact and stop as LiteTUI does in daily work. In `--mode litebench` a host may now switch compaction on; it stays off otherwise.
+- **`turn_end` says `compacting: true`** when a turn only pauses for a compaction, and a compaction that wrote no summary now sends its `compaction` event too. A host could take the one for the end of the task and waited for the other in vain.
 
 ### Fixed
 - **A price in a command is no longer taken for an address.** `120.50` in a file, a string or a calculation was read the way the socket layer reads it, as 120.0.0.50, and the command was refused. Short forms now count only where a host stands: a URL, an argument of a network command, a proxy, an option such as `--host=`, a call that connects. Addresses with four parts are checked everywhere, as before.

@@ -19,16 +19,23 @@ URL = "http://127.0.0.1:9/v1"
 def test_a_host_can_ask_whether_this_litetui_has_the_mode(tmp_path):
     r = run_cli("--litebench-info", home=tmp_path)
     assert r.returncode == 0, r.stderr
-    standard = Settings()
-    assert json.loads(r.stdout) == {
-        "ok": True, "schema": "litebench.bench-config/1", "version": __version__,
-        "limits": {"tool_iterations": standard.tool_iterations, "max_tokens_tools": standard.max_tokens_tools}}
+    said = json.loads(r.stdout)
+    limits = said.pop("limits")
+    assert said == {"ok": True, "schema": "litebench.bench-config/1", "version": __version__}
+    assert limits == {name: getattr(Settings(), name) for name in limits}
+    assert {"tool_iterations", "max_tokens_tools", "thinking_level", "autocompact_enabled"} <= limits.keys()
 
 
 def test_a_host_learns_the_limits_the_user_works_with(tmp_path):
-    (tmp_path / "settings.json").write_text('{"tool_iterations": 300, "max_tokens_tools": 20000}', encoding="utf-8")
+    his = {"tool_iterations": 300, "max_tokens_tools": 20000, "thinking_level": "high",
+           "ninfer_thinking_budget": 16384, "autocompact_enabled": True, "autocompact_at_percent": 70}
+    (tmp_path / "settings.json").write_text(json.dumps({**his, "user_name": "Not for the host"}), encoding="utf-8")
     r = run_cli("--litebench-info", home=tmp_path, env={"LITETUI_DATA_ROOT": str(tmp_path)})
-    assert json.loads(r.stdout)["limits"] == {"tool_iterations": 300, "max_tokens_tools": 20000}, r.stderr
+    limits = json.loads(r.stdout)["limits"]
+    assert his.items() <= limits.items() and "Not for the host" not in r.stdout, r.stderr
+    # What it says can go back as it is.
+    budgets = {"max_turns": limits.pop("tool_iterations"), "max_output_tokens": limits.pop("max_tokens_tools")}
+    litebench_mode.read_config(config(tmp_path / "run", settings=limits, budgets=budgets))
 
 
 @pytest.mark.parametrize("more, reason", [
@@ -95,7 +102,7 @@ def test_it_only_attaches_to_a_named_model_on_a_named_backend(tmp_path):
     ({"tool_allow": []}, "unknown tool_allow"),
     ({"system_prompt": " "}, "system_prompt must be text"),
     ({"settings": {"temprature": 0}}, "no setting temprature"),
-    ({"settings": {"autocompact_enabled": True}}, "autocompact_enabled is fixed"),
+    ({"settings": {"wake_after_compact": True}}, "wake_after_compact is fixed"),
     ({"settings": {"groq_api_key": "x"}}, "must not hold a key"),
     ({"budgets": {"max_turns": 0}}, "whole number above 0"),
     ({"budgets": {"max_tea": 1}}, "unknown budget max_tea"),
@@ -165,7 +172,7 @@ def test_every_setting_that_is_on_by_default_is_classified():
     on = {f.name for f in fields(Settings) if getattr(Settings(), f.name) is True}
     on = {name for name in on if not name.startswith("footer_show_")}
     assert "autocompact_enabled" in on  # the search finds what it is for
-    unknown = on - HARMLESS - litebench_mode.FORCED.keys() - {"mcp_enabled"}
+    unknown = on - HARMLESS - litebench_mode.FORCED.keys() - litebench_mode.UNASKED.keys() - {"mcp_enabled"}
     assert not unknown, f"decide in litebench_mode.FORCED or HARMLESS what a bench run does with {unknown}"
 
 
