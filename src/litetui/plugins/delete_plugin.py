@@ -21,6 +21,7 @@ from pathlib import Path
 
 from litetui import deny_floor, tool_policy, tool_schemas
 from litetui.plugins import PluginManifest
+from litetui.tool_paths import resolve_tool_path
 from litetui.tool_policy import DESTRUCTIVE_IRREVERSIBLE, ToolPolicy
 
 SPEC = tool_schemas.load("delete")
@@ -50,11 +51,7 @@ def _register(ctx) -> None:
     ctx.tool(SPEC, lambda args: run(args, app=app), policy=DELETE_POLICY)
 
 
-def _resolve(raw: str) -> Path:
-    p = Path(str(raw or "")).expanduser()
-    if not p.is_absolute():
-        p = Path.cwd() / p
-    return p
+_resolve = resolve_tool_path   # the one resolver tool and guard share (T1488)
 
 
 def _ask_in_worker(app, preview: dict) -> str | None:

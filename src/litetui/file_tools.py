@@ -19,6 +19,8 @@ import subprocess
 from pathlib import Path
 
 from litetui import file_endings, file_state, tool_schemas, ttyguard
+# The one resolver the guard shares (Git Bash `/c/x` -> `C:\x`); same name kept for the call sites.
+from litetui.tool_paths import resolve_tool_path as _resolve_path
 
 GREP_TOOL_SPEC = tool_schemas.load("grep")
 EDIT_TOOL_SPEC = tool_schemas.load("edit")
@@ -27,13 +29,6 @@ EDIT_TOOL_SPEC = tool_schemas.load("edit")
 #: "everything" still gets a bounded answer.
 GREP_DEFAULT_MAX_RESULTS = 200
 GREP_HARD_CAP = 1000
-
-
-def _resolve_path(raw: str) -> Path:
-    p = Path(raw).expanduser()
-    if not p.is_absolute():
-        p = Path.cwd() / p
-    return p
 
 
 def tool_grep(args: dict) -> str:

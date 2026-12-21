@@ -3874,7 +3874,7 @@ class LiteTUI(App):
             return egress_refusal, False
         if name == "write" and isinstance(args.get("path"), str) and args["path"]:
             # Bind policy and execution to the same cwd-based target, even if cwd changes while approving.
-            from litetui.file_tools import _resolve_path  # same function; app never imports a plugin
+            from litetui.tool_paths import resolve_tool_path as _resolve_path  # the one tool/guard resolver
             try:
                 args = {**args, "path": str(_resolve_path(args["path"]))}
             except (OSError, RuntimeError, ValueError) as exc:
@@ -3882,7 +3882,7 @@ class LiteTUI(App):
         if name in ("bash", "powershell") and args.get("cwd") not in (None, ""):
             # T1455-C: same binding for a shell's own cwd, so the policy (deny floor included)
             # judges the folder the command will actually run in.
-            from litetui.file_tools import _resolve_path  # same function; app never imports a plugin
+            from litetui.tool_paths import resolve_tool_path as _resolve_path  # the one tool/guard resolver
             raw_cwd = args["cwd"]
             try:
                 where = _resolve_path(raw_cwd) if isinstance(raw_cwd, str) else None
