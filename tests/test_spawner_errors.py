@@ -153,6 +153,49 @@ def test_distinct_errors_are_capped_per_seat_with_one_rollover_summary(tmp_path)
     assert '[error] missing path 9' in sent[-1][1]
 
 
+def test_benign_self_recovering_error_sends_no_mail(tmp_path):
+    seat, sent = _seat(tmp_path)
+    reporter = SpawnerErrorReporter()
+    assert not reporter.send(seat, 'c', 'edit failed: old_string not found in file',
+                             'edit tool', root=tmp_path, now=1)
+    assert not reporter.send(seat, 'c', 'write refused: file has not been read since its last change',
+                             'write tool', root=tmp_path, now=2)
+    assert not reporter.send(seat, 'c', 'HTTP Error 404: Not Found', 'fetch tool',
+                             root=tmp_path, now=3)
+    assert sent == []
+
+
+def test_real_error_still_sends(tmp_path):
+    seat, sent = _seat(tmp_path)
+    assert SpawnerErrorReporter().send(seat, 'c', '[error] permission denied', 'write tool',
+                                       root=tmp_path, now=1)
+    assert len(sent) == 1
+
+
+def test_mute_file_all_sends_nothing(tmp_path):
+    seat, sent = _seat(tmp_path)
+    (tmp_path / 'mute_spawner_errors').write_text('  all \n', encoding='utf-8')
+    assert not SpawnerErrorReporter().send(seat, 'c', 'real failure', 'turn',
+                                           root=tmp_path, now=1)
+    assert sent == []
+
+
+def test_mute_file_names_one_seat(tmp_path):
+    seat, sent = _seat(tmp_path)
+    other_sent = []
+    (tmp_path / 'agents' / 'other-id.json').write_text(json.dumps({
+        'agent_id': 'other-id', 'spawned_by': 'parent', 'name': 'Other',
+    }), encoding='utf-8')
+    other = SimpleNamespace(agent_id='other-id', name='Other',
+                            send=lambda to, body: other_sent.append((to, body)) or True)
+    (tmp_path / 'mute_spawner_errors').write_text('seat-id\n', encoding='utf-8')
+    reporter = SpawnerErrorReporter()
+    assert not reporter.send(seat, 'c', 'real failure', 'turn', root=tmp_path, now=1)
+    assert sent == []
+    assert reporter.send(other, 'c', 'real failure', 'turn', root=tmp_path, now=1)
+    assert len(other_sent) == 1
+
+
 def test_reporter_dedupes_same_error_even_if_activity_changes(tmp_path):
     seat, sent = _seat(tmp_path)
     reporter = SpawnerErrorReporter()

@@ -9,6 +9,13 @@ from threading import Lock
 WINDOW_SECONDS = 300
 MAX_ERROR_CHARS = 1200
 MAX_MAILS_PER_WINDOW = 5
+# Routine, self-recovering tool feedback the seat handles on its own; not mailed.
+BENIGN_MARKERS = (
+    "has not been read since its last change",
+    "old_string not found",
+    "http error 404",
+)
+MUTE_FILE = "mute_spawner_errors"
 
 
 class SpawnerErrorReporter:
@@ -28,6 +35,16 @@ class SpawnerErrorReporter:
             # Error reporting cannot generate another UI error (or a report loop).
             return False
 
+    @staticmethod
+    def _muted(agent_id: str, root: Path | None) -> bool:
+        """Read on every call: 'all', or a line naming this seat's id, mutes its mail."""
+        try:
+            text = ((root or Path.home() / ".liteharness") / MUTE_FILE).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            return False
+        lines = [line.strip() for line in text.splitlines()]
+        return text.strip() == "all" or agent_id in lines
+
     def _send(self, seat, convo_id, error, activity, *, root, now):
         if not getattr(seat, "agent_id", None):
             return False
@@ -40,6 +57,10 @@ class SpawnerErrorReporter:
             return False
         spawner = presence.get("spawned_by")
         if not isinstance(spawner, str) or not spawner.strip() or spawner == seat.agent_id:
+            return False
+        if any(marker in str(error).lower() for marker in BENIGN_MARKERS):
+            return False
+        if self._muted(seat.agent_id, root):
             return False
         text = str(error).strip()[:MAX_ERROR_CHARS]
         key = (seat.agent_id, text)
