@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from litetui import deny_floor, worktree_scope
+from litetui import deny_floor, tool_paths, worktree_scope
 
 # The required vocabulary.  A tool may carry more than one capability: shell
 # execution is process_execution, and a command that formats a disk is also
@@ -536,10 +536,7 @@ def approval_preview(args: Mapping[str, object] | None, limit: int = 1800) -> st
 
 
 def _resolve_path(raw: object, workspace: Path) -> Path:
-    p = Path(str(raw or "")).expanduser()
-    if not p.is_absolute():
-        p = workspace / p
-    return p.resolve()
+    return tool_paths.resolve_tool_path(raw, workspace).resolve()
 
 
 def _inside(path: Path, root: Path) -> bool:

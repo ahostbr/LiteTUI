@@ -539,5 +539,5 @@ def _process_env(agent_id: str | None) -> dict:
 
 
 def _resolve(raw: str) -> Path:
-    from litetui.plugins.core_tools import _resolve_path
-    return _resolve_path(raw)
+    from litetui.tool_paths import resolve_tool_path
+    return resolve_tool_path(raw)

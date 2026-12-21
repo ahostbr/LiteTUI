@@ -20,6 +20,8 @@ from pathlib import Path
 
 from litetui import egress_guard, egress_policy, file_state, harness
 from litetui import destructive_guard, ttyguard
+# The one resolver the guard shares (Git Bash `/c/x` -> `C:\x`); same name kept for the call sites.
+from litetui.tool_paths import resolve_tool_path as _resolve_path
 from litetui import tasks as tasks_mod
 from litetui.fmt import fmt_dur
 from litetui.plugins import PluginManifest
@@ -66,13 +68,6 @@ def _truncate_head(text: str, max_lines: int = TOOL_MAX_LINES,
         truncated = True
         cap = "bytes"
     return text, truncated, cap
-
-
-def _resolve_path(raw: str) -> Path:
-    p = Path(raw).expanduser()
-    if not p.is_absolute():
-        p = Path.cwd() / p
-    return p
 
 
 def _is_binary(data: bytes) -> bool:
