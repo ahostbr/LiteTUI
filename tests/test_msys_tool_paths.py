@@ -5,8 +5,9 @@ onto the cwd and wrote `C:\\c\\Projects\\x` (creating the folders) while the den
 translated `C:\\Projects\\x`: the guard and the tool acted on different paths (T1488, found by
 BasaltCascade's A/B). Now every tool and the guard resolve through `tool_paths.resolve_tool_path`.
 
-The arms below use the msys spelling of a pytest tmp folder, so nothing outside tmp_path is ever
-meant to be touched; each also asserts that no `<drive>:\\<drive-letter>` folder was created.
+The arms use the msys spelling of a pytest tmp folder. No arm writes outside tmp_path even with
+the fix switched off: the writing tools (write, edit) are spied on and the arm asserts the path they
+were about to touch; the rest are read-only or need an existing target.
 """
 from __future__ import annotations
 
@@ -88,12 +89,42 @@ def test_a_relative_path_still_joins_the_base_or_the_cwd(tmp_path):
 
 
 # ── each tool lands on the translated path ──────────────────────────────────
+#
+# No arm may write outside pytest's tmp_path, even with the fix switched off (Sentinel, 2026-12-21:
+# a mutation run of the first design really created C:\\c). The tools that WRITE are therefore spied
+# on: the arm records the path they are about to open or lock and asserts it, and nothing real is
+# written anywhere. The read-only tools (read, grep) and the ones that need an existing target
+# (delete, shell cwd) stay real: with the fix off they find nothing at the wrong path and fail.
+
+def _same(a, b) -> bool:
+    return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+
 
 @windows_only
-def test_write_lands_on_the_translated_path(tmp_path, no_stray):
-    target = tmp_path / "made" / "f.txt"
+def test_write_targets_the_translated_path(tmp_path, no_stray, monkeypatch):
+    opened_for_write, made = [], []
+    real_open = Path.open
+
+    class _Sink:
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def write(self, text):
+            return len(text)
+
+    def spy_open(self, mode="r", *a, **k):
+        if "w" in mode or "a" in mode or "x" in mode:
+            opened_for_write.append(self)
+            return _Sink()
+        return real_open(self, mode, *a, **k)
+
+    monkeypatch.setattr(Path, "open", spy_open)
+    monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: made.append(self))
+    target = tmp_path / "f.txt"          # its folder exists, so a correct resolution makes no folder
     out = core_tools.tool_write({"path": _msys(target), "content": "hi"})
-    assert target.read_text(encoding="utf-8") == "hi", out
+    assert len(opened_for_write) == 1 and _same(opened_for_write[0], target), (out, opened_for_write)
+    assert made == [], made
 
 
 @windows_only
@@ -103,12 +134,21 @@ def test_read_reads_the_translated_path(tmp_path, no_stray):
 
 
 @windows_only
-def test_edit_edits_the_translated_path(tmp_path, no_stray):
+def test_edit_targets_the_translated_path(tmp_path, no_stray, monkeypatch):
+    import contextlib
+    from litetui import shared_state
+    locked, edited = [], []
+
+    @contextlib.contextmanager
+    def spy_lock(path, *a, **k):
+        locked.append(Path(path))
+        yield
+
+    monkeypatch.setattr(shared_state, "coordinated_write", spy_lock)
+    monkeypatch.setattr(file_tools, "_edit_locked", lambda args: edited.append(args["path"]) or "edited")
     target = tmp_path / "f.txt"
-    msys = _msys(target)
-    core_tools.tool_write({"path": msys, "content": "alpha beta\n"})   # also records the read edit requires
-    out = file_tools.tool_edit({"path": msys, "old_string": "beta", "new_string": "gamma"})
-    assert target.read_text(encoding="utf-8") == "alpha gamma\n", out
+    out = file_tools.tool_edit({"path": _msys(target), "old_string": "a", "new_string": "b"})
+    assert out == "edited" and len(locked) == 1 and _same(locked[0], target), (out, locked)
 
 
 @windows_only
@@ -131,6 +171,14 @@ def test_delete_removes_the_translated_path(tmp_path, no_stray):
 def test_a_shell_cwd_is_the_translated_folder(tmp_path, no_stray):
     out = core_tools._run_shell(["cmd", "/c", "cd"], shell=False, timeout=30, cwd=_msys(tmp_path))
     assert os.path.normcase(str(tmp_path.resolve())) in os.path.normcase(out), out
+
+
+@windows_only
+def test_the_app_binds_the_translated_path_for_write_and_cwd(tmp_path):
+    """app.py's write-path and shell-cwd binding use the shared resolver, not a private copy."""
+    source = (Path(core_tools.__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    assert source.count("from litetui.tool_paths import resolve_tool_path as _resolve_path") == 2
+    assert "from litetui.file_tools import _resolve_path" not in source
 
 
 # ── the guard and the tool agree ────────────────────────────────────────────
