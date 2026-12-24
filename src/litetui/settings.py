@@ -334,6 +334,8 @@ class Settings:
     #: Requests Basalt runs and keeps on the card at once (its max-running, 1..64); blank is 4 (basalt_engine.DEFAULT_MAX_RUNNING).
     basalt_max_running: int | None = None
     basalt_vision: str | None = None
+    #: normal | mild | turbo for a pack whose .launch.json offers speeds; None is that file's own default.
+    basalt_speed: str | None = None
     #: Any other Basalt setting, as a JSON object for the model's entry of its config.
     basalt_extra_settings: str | None = None
 
@@ -896,6 +898,7 @@ ENV_OVERRIDES: dict[str, str] = {
     "basalt_host": "LITETUI_BASALT_HOST",
     "basalt_root": "LITETUI_BASALT_ROOT",
     "basalt_config": "LITETUI_BASALT_CONFIG",
+    "basalt_speed": "LITETUI_BASALT_SPEED",
     "backend": "LITETUI_BACKEND",
     "llama_host": "LITETUI_LLAMA_HOST",
     "tool_iterations": "LM_TOOL_ITERS",

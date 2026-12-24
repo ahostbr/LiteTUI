@@ -180,6 +180,7 @@ FIELD_DESCRIPTIONS = {
     "basalt_conversation_cache_mib": "RAM for parked conversations, so a side request does not cost the main one its cache. Blank is 8,192.",
     "basalt_spec": "Longest draft window, in tokens (Basalt's spec). Blank is Basalt's 8; 0 or 1 turns drafting off (slower replies).",
     "basalt_vision": "Image input: off, dynamic (inside the engine, no VRAM at rest) or cpu (slow). Blank is dynamic when the pack has an image projector, else off.",
+    "basalt_speed": "How fast a model with several speeds runs (Hy4.1-flash): normal is the most exact, mild and turbo are faster and change a little of what it writes. Blank is the model's own default.",
     "basalt_extra_settings": "Any other Basalt setting, as a JSON object. The lossy ones (route-tail-skip, route-prior, relaxed-drafting) are faster and change what the model writes.",
     "tts_enabled": "Show Speak on replies; turning it off stops LiteTUI-owned playback, not LiteSuite's queue.",
     "tts_litesuite_first": "Use LiteSuite's selected voice when reachable; off uses only the fallback engine. LiteSuite owns queued playback and stopping it.",
@@ -434,8 +435,8 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "basalt", "Basalt", "basalt-load", "Load options",
         "What a Basalt start is given. Blank leaves Basalt's own default; everything applies on the next engine start.",
-        ("basalt_kv", "basalt_vram_reserve_mib", "basalt_vram_elastic", "basalt_expert_cache", "basalt_max_running", "basalt_conversation_cache_mib", "basalt_spec", "basalt_vision", "basalt_extra_settings"),
-        scope="device", keywords=("kv", "vram", "reserve", "expert cache", "conversation cache", "draft", "spec", "vision", "extra"),
+        ("basalt_speed", "basalt_kv", "basalt_vram_reserve_mib", "basalt_vram_elastic", "basalt_expert_cache", "basalt_max_running", "basalt_conversation_cache_mib", "basalt_spec", "basalt_vision", "basalt_extra_settings"),
+        scope="device", keywords=("speed", "turbo", "mild", "normal", "fast", "kv", "vram", "reserve", "expert cache", "conversation cache", "draft", "spec", "vision", "extra"),
     ),
     _section(
         "voice", "Voice", "voice-speak", "Speak / TTS out",

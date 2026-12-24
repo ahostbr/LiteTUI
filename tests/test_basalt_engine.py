@@ -29,6 +29,7 @@ class _Settings:
     basalt_spec = None
     basalt_max_running = None
     basalt_vision = None
+    basalt_speed = None
     basalt_extra_settings = None
 
 
@@ -254,6 +255,7 @@ def test_settings_says_what_blank_vision_means_for_the_chosen_pack(tmp_path):
 @pytest.mark.parametrize("field,value,words", [
     ("basalt_kv", "int4", "basalt_kv: choose one of fp16, int8, q4_0, k8v4"),
     ("basalt_vision", "gpu", "basalt_vision: choose one of off, dynamic, cpu"),
+    ("basalt_speed", "warp", "basalt_speed: choose one of normal, mild, turbo"),
     ("basalt_vram_reserve_mib", 100, "refuses less than 256 MiB"),
     ("basalt_expert_cache", "lots", "write auto or a whole number"),
     ("basalt_spec", -1, "basalt_spec: must be zero or more"),
@@ -282,6 +284,47 @@ def test_the_lossy_settings_are_named_only_when_one_is_on():
     assert eng.lossy_settings(settings) == []
     settings.basalt_extra_settings = '{"route-tail-skip": 7, "relaxed-drafting": true}'
     assert eng.lossy_settings(settings) == ["route-tail-skip", "relaxed-drafting"]
+
+
+# ── the speed switch ─────────────────────────────────────────────────────────
+
+SPEEDS = {"version": 1, "settings": {"kv": "fp8"}, "speed": "turbo",
+          "speeds": {"normal": {}, "mild": {"route-tail-skip": 12},
+                     "turbo": {"route-prior": 0.03, "route-tail-skip": 12}}}
+
+
+def _lossy_part(settings, pack):
+    model = eng.run_config(settings, pack, 8091)["models"][0]
+    return {k: model[k] for k in eng.LOSSY_KEYS if k in model}
+
+
+def test_the_speed_switch_picks_one_of_the_packs_speeds_and_blank_is_the_packs_default(tmp_path):
+    settings, (pack, other) = _install(tmp_path, "Hy", "Other")
+    eng.model_defaults_path(pack).write_text(json.dumps(SPEEDS), encoding="utf-8")
+    settings.basalt_config = str(pack)
+    got = {}
+    for speed in (None, *eng.SPEED_CHOICES):
+        settings.basalt_speed = speed
+        got[speed] = _lossy_part(settings, pack)
+        assert eng.run_config(settings, pack, 8091)["models"][0]["kv"] == "fp8"
+        assert _lossy_part(settings, other) == {}, "a pack without speeds is not touched"
+    turbo = {"route-prior": 0.03, "route-tail-skip": 12}
+    assert got == {None: turbo, "normal": {}, "mild": {"route-tail-skip": 12}, "turbo": turbo}
+    assert eng.speed_blank_label(settings) == "The model's own default (Hy: turbo)"
+    settings.basalt_config = str(other)
+    assert "one speed only" in eng.speed_blank_label(settings)
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"speeds": {"warp": {}}}, "among normal, mild, turbo"),
+    ({"speed": "fastest"}, "must name one of its speeds"),
+    ({"speeds": {"turbo": {"model": "x"}}}, "set by /model"),
+])
+def test_a_wrong_speeds_part_refuses_the_start(tmp_path, change, words):
+    settings, (pack,) = _install(tmp_path, "Hy")
+    eng.model_defaults_path(pack).write_text(json.dumps({**SPEEDS, **change}), encoding="utf-8")
+    with pytest.raises(BackendError, match=words):
+        eng.run_config(settings, pack, 8091)
 
 
 # ── the launch plan ──────────────────────────────────────────────────────────

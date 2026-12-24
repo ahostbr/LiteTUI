@@ -1339,6 +1339,14 @@ class SettingsBody(Widget):
                         )
                         yield self._section_header("basalt-load")
                         yield from self._optional_choice_row(
+                            "basalt_speed", "Basalt: speed (normal, mild, turbo)",
+                            basalt_engine.SPEED_CHOICES, basalt_engine.speed_blank_label(self._start),
+                            "For a model that offers speeds in its .launch.json, such as Hy4.1-flash; "
+                            "others ignore it. Normal is the most exact. Mild and turbo are faster and "
+                            "change a little of what the model writes. /engine restart applies it to a "
+                            "running engine.",
+                        )
+                        yield from self._optional_choice_row(
                             "basalt_kv", "Basalt: KV cache format (kv)",
                             basalt_engine.KV_CHOICES, "As LiteTUI decides",
                             "How the context is stored on the card. Blank is int8 above 8,192 tokens "

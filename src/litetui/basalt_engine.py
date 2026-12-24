@@ -161,6 +161,8 @@ def context_for(settings) -> int:
 
 KV_CHOICES = ("fp16", "int8", "q4_0", "k8v4")
 VISION_CHOICES = ("off", "dynamic", "cpu")
+#: The speeds a pack can offer in its `.launch.json` (`model_defaults`), slowest and most exact first.
+SPEED_CHOICES = ("normal", "mild", "turbo")
 #: The section a pack holds its image projector in, and the header that lists the sections.
 VISION_SECTION = "vision/mmproj"
 _PACK_MAGIC = b"BASALTMF"
@@ -182,9 +184,9 @@ MAX_RUNNING_LIMIT = 64
 DEFAULT_MAX_RUNNING = 4
 #: The free-text field: a JSON object of further Basalt settings for the model's entry.
 EXTRA_FIELD = "basalt_extra_settings"
-#: Settings that change what the model writes (docs/precision: "lossy routing flags"). Ryan
-#: (T1355 choice 4): no switches for these; reachable only through the free-text field, and a
-#: start that has one on says so.
+#: Settings that change what the model writes (docs/precision: "lossy routing flags"). No switch
+#: each (Ryan, T1355 choice 4): they come from the free-text field, or from a speed the pack's own
+#: file offers (`basalt_speed`, Ryan 2026-12-24), and a start that has one on says so.
 LOSSY_KEYS = ("route-tail-skip", "route-prior", "relaxed-drafting")
 #: Keys the run config owns; the free-text field may not replace them.
 _OWNED_KEYS = ("model", "alias")
@@ -225,6 +227,10 @@ def extra_settings(settings) -> dict:
 #: that model's entry only, e.g. {"version": 1, "settings": {"drafter": "mtp"}}. Ryan 2026-11-21: the per-model
 #: file is "the model's default settings". Every other knob here is one setting for every pack; this is how one
 #: model differs (Ektome's NVFP4 pack carries a DFlash 2 drafter that runs slower than its MTP on a 5090).
+#: The file may also offer speeds, for the `basalt_speed` switch (Ryan 2026-12-24: "Turbo should be the default"
+#: and "I could flick the switch in its /settings"): {"speed": "turbo", "speeds": {"normal": {}, "turbo":
+#: {"route-prior": 0.03}}}. They live with the pack because the numbers are measured per model; a pack without
+#: speeds is not touched by the switch.
 MODEL_DEFAULTS_VERSION = 1
 
 
@@ -232,13 +238,13 @@ def model_defaults_path(pack: Path) -> Path:
     return Path(pack).with_name(Path(pack).name + ".launch.json")
 
 
-def model_defaults(pack) -> dict:
-    """The pack's own Basalt settings, {} when it has no `.launch.json`. A file that exists is obeyed or refused,
-    never skipped (as ninfer_engine.read_model_defaults): starting without it would run a different engine than
-    the file describes."""
+def _read_model_file(pack) -> tuple[dict, dict, str | None]:
+    """(settings, speeds, default speed) of the pack's `.launch.json`; all empty when it has none. A file that
+    exists is obeyed or refused, never skipped (as ninfer_engine.read_model_defaults): starting without it would
+    run a different engine than the file describes."""
     sidecar = model_defaults_path(pack)
     if not sidecar.is_file():
-        return {}
+        return {}, {}, None
 
     def bad(why: str) -> BackendError:
         return BackendError(f"the model defaults file {sidecar} is unusable: {why} — fix or delete it; nothing was started.")
@@ -251,16 +257,49 @@ def model_defaults(pack) -> dict:
         raise bad("the top level is not an object")
     if body.get("version") != MODEL_DEFAULTS_VERSION:
         raise bad(f"version is {body.get('version')!r}, this build reads {MODEL_DEFAULTS_VERSION}")
-    values = body.get("settings", {})
-    if not isinstance(values, dict) or not all(isinstance(k, str) for k in values):
-        raise bad('`settings` must be an object of Basalt settings, such as {"drafter": "mtp"}')
-    owned = [k for k in values if k in _OWNED_KEYS]
-    if owned:
-        raise bad(f"{', '.join(owned)} is set by /model, not here")
-    gone = _removed(values)
-    if gone:
-        raise bad(gone)
-    return values
+    values, speeds, default = body.get("settings", {}), body.get("speeds", {}), body.get("speed")
+    if not isinstance(speeds, dict) or not all(k in SPEED_CHOICES for k in speeds):
+        raise bad(f"`speeds` must be an object whose names are among {', '.join(SPEED_CHOICES)}")
+    if speeds and default not in speeds:
+        raise bad(f"`speed` must name one of its speeds ({', '.join(speeds)})")
+    for where, group in (("settings", values), *speeds.items()):
+        if not isinstance(group, dict) or not all(isinstance(k, str) for k in group):
+            raise bad(f'`{where}` must be an object of Basalt settings, such as {{"drafter": "mtp"}}')
+        owned = [k for k in group if k in _OWNED_KEYS]
+        if owned:
+            raise bad(f"{', '.join(owned)} is set by /model, not here")
+        gone = _removed(group)
+        if gone:
+            raise bad(gone)
+    return values, speeds, default if speeds else None
+
+
+def speed_in_use(settings, pack) -> str | None:
+    """The speed the next start uses: the `basalt_speed` switch, else the pack's own default. None for a pack
+    that offers none; a speed this pack lacks also falls back to its default."""
+    _values, speeds, default = _read_model_file(pack)
+    chosen = getattr(settings, "basalt_speed", None)
+    return chosen if chosen in speeds else default
+
+
+def model_defaults(pack, settings=None) -> dict:
+    """The pack's own Basalt settings, with those of the speed in use over them."""
+    values, speeds, _default = _read_model_file(pack)
+    return {**values, **speeds.get(speed_in_use(settings, pack), {})}
+
+
+def speed_blank_label(settings) -> str:
+    """What the blank choice of `basalt_speed` means for the pack chosen now, for Settings."""
+    pack = basalt_pack(settings)
+    if pack is None:
+        return "The model's own default"
+    try:
+        _values, speeds, default = _read_model_file(pack)
+    except BackendError:
+        return "The model's own default (its .launch.json is unusable)"
+    if not speeds:
+        return f"The model's own default ({pack.stem} has one speed only)"
+    return f"The model's own default ({pack.stem}: {default})"
 
 
 def pack_sections(pack) -> list[str]:
@@ -401,6 +440,9 @@ def validate(settings) -> None:
     vision = getattr(settings, "basalt_vision", None)
     if vision and vision not in VISION_CHOICES:
         raise ValueError(f"basalt_vision: choose one of {', '.join(VISION_CHOICES)}")
+    speed = getattr(settings, "basalt_speed", None)
+    if speed and speed not in SPEED_CHOICES:
+        raise ValueError(f"basalt_speed: choose one of {', '.join(SPEED_CHOICES)}")
     reserve = getattr(settings, "basalt_vram_reserve_mib", None)
     if reserve is not None and reserve < VRAM_RESERVE_FLOOR_MIB:
         raise ValueError(f"basalt_vram_reserve_mib: Basalt refuses less than {VRAM_RESERVE_FLOOR_MIB} MiB on Windows")
@@ -486,7 +528,7 @@ def run_config(settings, pack: Path, port: int) -> dict:
     if vision:
         model["vision"] = vision
     # the pack's own settings over LiteTUI's computed ones; the free-text field, the user's last word, over both
-    model.update(model_defaults(pack))
+    model.update(model_defaults(pack, settings))
     model.update(extra_settings(settings))
     # null in the pack's file or the free-text field removes a computed setting: an engine for a newer
     # architecture can refuse a flag the others take (Basalt's mistral5 refuses --max-running).

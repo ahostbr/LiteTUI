@@ -48,6 +48,9 @@ def _choices(name: str) -> list[list[str]] | None:
     if name == "basalt_kv":
         from litetui.basalt_engine import KV_CHOICES
         return [["As LiteTUI decides", ""], *([v, v] for v in KV_CHOICES)]
+    if name == "basalt_speed":
+        from litetui.basalt_engine import SPEED_CHOICES
+        return [["The model's own default", ""], *([v, v] for v in SPEED_CHOICES)]
     if name == "basalt_vision":
         from litetui.basalt_engine import VISION_CHOICES
         return [["As LiteTUI decides", ""], *([v, v] for v in VISION_CHOICES)]
