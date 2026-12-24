@@ -18,6 +18,9 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+### Added
+- **A speed switch for Basalt models** (Settings > Basalt > speed: normal, mild, turbo). A pack offers its speeds in its own `.launch.json` (`{"speed": "turbo", "speeds": {"normal": {}, "turbo": {"route-prior": 0.03}}}`); blank uses the default named there, and a pack without speeds is not touched. `/engine start` says which speed it uses.
+
 ### Changed
 - **`litetui --litebench-info` also names the user's limits** (turns, reply tokens, thinking, compaction), so a benchmark can think, compact and stop as LiteTUI does in daily work. In `--mode litebench` a host may now switch compaction on; it stays off otherwise.
 - **`turn_end` says `compacting: true`** when a turn only pauses for a compaction, and a compaction that wrote no summary now sends its `compaction` event too. A host could take the one for the end of the task and waited for the other in vain.

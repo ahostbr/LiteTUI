@@ -42,11 +42,20 @@ class BasaltBackend(StrataBackend):
     @property
     def start_notice(self) -> str:
         """Said by `/engine start` immediately before the spawn. Names any output-changing setting
-        the free-text field turned on: Basalt prints that warning into a log nobody is reading."""
+        the free-text field turned on: Basalt prints that warning into a log nobody is reading. A pack
+        that offers speeds has the one in use named."""
+        notice = self._START_NOTICE
+        try:
+            pack = basalt_engine.basalt_pack(self._settings)
+            speed = basalt_engine.speed_in_use(self._settings, pack) if pack is not None else None
+        except BackendError:     # an unusable model file: the start itself says so and refuses
+            speed = None
+        if speed:
+            notice += f" Speed: {speed} (/settings, Basalt tab)."
         lossy = basalt_engine.lossy_settings(self._settings)
         if not lossy:
-            return self._START_NOTICE
-        return (f"{self._START_NOTICE} WARNING: {', '.join(lossy)} is on in Basalt's extra settings: "
+            return notice
+        return (f"{notice} WARNING: {', '.join(lossy)} is on in Basalt's extra settings: "
                 "faster, but it changes what the model writes (Basalt calls these lossy).")
 
     # -- who answers -----------------------------------------------------------
