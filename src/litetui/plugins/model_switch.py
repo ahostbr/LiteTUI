@@ -333,9 +333,12 @@ def _pick_server_config(app, then=None, typed: str | None = None) -> None:
                 return
         _record_engine_pick(app, model)
         at = f" at {tokens:,} tokens of context" if tokens else ""
+        note = getattr(eng, "context_note", None)      # an engine that lowers the number to the model's own limit
+        lowered = note(candidate) if note else None
         app.system_message(
-            f"{label} model set to {model}{at} — "
+            f"{label} model set to {model}{'' if lowered else at} — "
             + ("loading it now." if then is not None else "/engine start to serve it.")
+            + (f" {lowered}" if lowered else "")
         )
         if callable(getattr(app.backend, "effort_scale", None)) and hasattr(app, "_discover_effort_scale"):
             # T1430: the chosen pack's own template, before any server runs (/think shows its numbers now).

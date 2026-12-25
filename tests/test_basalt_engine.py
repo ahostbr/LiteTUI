@@ -267,7 +267,7 @@ def test_settings_says_what_blank_vision_means_for_the_chosen_pack(tmp_path):
     # Basalt 0.7.0 (#1286) stops at start on these; slots come from the KV pool, max-running caps them
     ("basalt_extra_settings", '{"slots": 4}', r"slots is gone since Basalt 0\.7\.0 .*max-running"),
     ("basalt_extra_settings", '{"batch": 8, "parallel": 2}', "batch, parallel are gone since Basalt 0.7.0"),
-    ("basalt_max_context", 300000, "past the model's trained 262144 tokens"),
+    ("basalt_extra_settings", '{"max-context": 300000}', "past the model's trained 262144 tokens"),
 ])
 def test_a_load_option_basalt_would_refuse_is_refused_before_anything_starts(tmp_path, field, value, words):
     settings, (pack,) = _install(tmp_path, "m")
@@ -548,8 +548,7 @@ def test_an_inkling_pack_defaults_to_int8_kv_and_may_run_past_262k(tmp_path):
     settings.basalt_max_context = 420000
     assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == 420000
     settings.basalt_max_context = 1048577
-    with pytest.raises(BackendError, match="past the model's trained 1048576"):
-        eng.run_config(settings, pack, 8091)
+    assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == 1048576
     settings.basalt_max_context = 150000
     settings.basalt_kv = "fp16"
     assert eng.run_config(settings, pack, 8091)["models"][0]["kv"] == "fp16"
@@ -566,8 +565,7 @@ def test_another_architecture_keeps_litetuis_int8_default_and_its_262k_ceiling(t
     settings.basalt_max_context = 150000
     assert eng.run_config(settings, pack, 8091)["models"][0]["kv"] == "int8"
     settings.basalt_max_context = 262145
-    with pytest.raises(BackendError, match="past the model's trained 262144"):
-        eng.run_config(settings, pack, 8091)
+    assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == 262144
 
 
 def _gguf_pack(path, arch, context=None, extra=None):
@@ -605,14 +603,84 @@ def test_a_gguf_converted_pack_takes_its_arch_and_trained_context_from_the_sourc
     run = eng.run_config(settings, pack, 8091)["models"][0]
     assert run["max-context"] == 500000 and run["kv"] == "int8"
     settings.basalt_max_context = 1048577
-    with pytest.raises(BackendError, match="past the model's trained 1048576"):
-        eng.run_config(settings, pack, 8091)
+    assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == 1048576
     # a GGUF pack whose source names no context keeps the table's ceiling
     _gguf_pack(fn, "qwen4exp")
     assert eng.pack_arch(fn) == "qwen4exp" and eng.pack_trained_context(fn) is None
     settings.basalt_max_context = 262145
-    with pytest.raises(BackendError, match="past the model's trained 262144"):
-        eng.run_config(settings, fn, 8091)
+    assert eng.run_config(settings, fn, 8091)["models"][0]["max-context"] == 262144
+
+
+def test_the_context_setting_is_a_wish_and_the_models_own_maximum_is_the_limit(tmp_path):
+    settings, (pack,) = _install(tmp_path, "m")
+    _gguf_pack(pack, "qwen4exp", 262144)
+    settings.basalt_config = str(pack)
+
+    def sent():
+        return eng.run_config(settings, pack, 8091)["models"][0]["max-context"]
+
+    settings.basalt_max_context = 100000
+    assert sent() == 100000 and eng.context_note(settings) is None
+    settings.basalt_max_context = 500000
+    assert sent() == 262144
+    assert eng.context_note(settings) == (
+        "Context: 262,144 tokens, the most this model takes (500,000 was asked for).")
+    sidecar = eng.model_defaults_path(pack)
+    sidecar.write_text('{"version": 1, "settings": {"max-context": 200000}}', encoding="utf-8")
+    assert sent() == 200000 and eng.context_note(settings) is None        # the pack's file still wins
+    sidecar.write_text('{"version": 1, "settings": {"max-context": 400000}}', encoding="utf-8")
+    assert sent() == 262144 and "400,000 was asked for" in eng.context_note(settings)
+    settings.basalt_extra_settings = '{"max-context": 150000}'
+    assert sent() == 150000 and eng.context_note(settings) is None        # the free-text field, over both
+    settings.basalt_extra_settings = '{"max-context": 300000}'
+    with pytest.raises(BackendError, match="basalt_extra_settings: max-context 300000 is past"):
+        sent()
+
+
+@pytest.mark.parametrize("kind", ["linear", "yarn"])
+def test_rope_scaling_goes_past_the_trained_context_on_purpose(tmp_path, kind):
+    settings, (pack,) = _install(tmp_path, "m")
+    _gguf_pack(pack, "qwen4exp", 262144)
+    settings.basalt_config = str(pack)
+
+    def sent():
+        return eng.run_config(settings, pack, 8091)["models"][0]["max-context"]
+
+    settings.basalt_extra_settings = '{"max-context": 400000}'
+    with pytest.raises(BackendError, match="add rope-scaling to the free-text field to go past it"):
+        sent()
+    settings.basalt_extra_settings = json.dumps({"max-context": 400000, "rope-scaling": kind})
+    assert sent() == 400000 and eng.context_note(settings) is None
+    settings.basalt_extra_settings = json.dumps({"rope-scaling": kind})
+    settings.basalt_max_context = 500000
+    assert sent() == 500000 and eng.context_note(settings) is None
+    settings.basalt_extra_settings = settings.basalt_max_context = None
+    eng.model_defaults_path(pack).write_text(
+        json.dumps({"version": 1, "settings": {"max-context": 400000, "rope-scaling": kind}}), encoding="utf-8")
+    assert sent() == 400000 and eng.context_note(settings) is None
+
+
+def test_the_start_notice_and_the_model_pick_say_the_number_that_is_sent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from litetui.basalt_backend import BasaltBackend
+    from litetui.plugins import model_switch
+    from litetui.settings import Settings
+
+    mine, (pack,) = _install(tmp_path, "m")
+    _gguf_pack(pack, "qwen4exp", 262144)
+    settings = Settings(backend="basalt", basalt_root=mine.basalt_root, basalt_config=str(pack),
+                        basalt_max_context=500000)
+    sent = eng.run_config(settings, pack, 8091)["models"][0]["max-context"]
+    assert f"Context: {sent:,} tokens" in BasaltBackend(settings).start_notice
+
+    said = []
+    app = SimpleNamespace(backend=BasaltBackend(settings), settings=settings, system_message=said.append)
+    monkeypatch.setattr(model_switch, "_record_engine_pick", lambda *a: None)
+    monkeypatch.setattr(model_switch, "_typed_row", lambda app, rows, typed, label: str(pack))
+    monkeypatch.setattr(model_switch.context_choice, "ask", lambda app, b, m, then: then(500000))
+    model_switch._pick_server_config(app)
+    assert f"Context: {sent:,} tokens" in said[-1] and "at 500,000 tokens" not in said[-1]
 
 
 def test_has_inkling_pack_looks_at_every_listed_pack(tmp_path):

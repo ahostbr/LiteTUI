@@ -52,6 +52,9 @@ class BasaltBackend(StrataBackend):
             speed = None
         if speed:
             notice += f" Speed: {speed} (/settings, Basalt tab)."
+        lowered = basalt_engine.context_note(self._settings)
+        if lowered:
+            notice += f" {lowered}"
         lossy = basalt_engine.lossy_settings(self._settings)
         if not lossy:
             return notice
