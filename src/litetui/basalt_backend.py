@@ -30,8 +30,7 @@ class BasaltBackend(StrataBackend):
     label = "Basalt"
     _process_name = "Basalt"
     _setting_prefix = "basalt"
-    _install_where = (f"a release or a build from {basalt_engine.BASALT_REPO_URL} "
-                      "(RTX 50 cards, CUDA 13), then basalt_root in /settings")
+    _install_where = f"/engine install (LiteTUI downloads it from {basalt_engine.BASALT_REPO_URL}; RTX 50 cards)"
     _START_NOTICE = ("Starting Basalt — it fills the GPU and pins tens of GB of experts in RAM, which takes "
                      "most of a minute, and the PC can stall while it does…")
 
@@ -119,7 +118,7 @@ class BasaltBackend(StrataBackend):
         if status == 202:
             return f"Basalt VRAM: {what} — queued, applies when the running request finishes."
         if status in (404, 405, 501):
-            return "This Basalt server has no /v1/vram (an older build) — update Basalt."
+            return "This Basalt server has no /v1/vram (an older build) — /engine update."
         err = said.get("error")
         reason = err.get("message") if isinstance(err, dict) else (err or said.get("reason") or said or "no reason given")
         if not getattr(self._settings, "basalt_vram_elastic", False):

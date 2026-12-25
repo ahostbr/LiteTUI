@@ -1313,22 +1313,15 @@ class SettingsBody(Widget):
                             placeholder="http://127.0.0.1:8091",
                         )
                         yield from self._text_row(
-                            "basalt_root", "Basalt: install folder",
-                            "Blank uses ~/.litesuite/llm/basalt. A release or a build: it holds "
-                            "bin/basalt, serve/, a .venv and a packs folder. RTX 50 cards only. "
-                            "Engine and docs: https://github.com/jesdga95/basalt",
-                            placeholder="C:/Users/you/.litesuite/llm/basalt",
-                        )
-                        yield from self._text_row(
                             "basalt_config", "Basalt: model (a .basalt pack)",
-                            "Blank uses the one pack the install's packs folder holds; /model "
-                            "picks between several. /engine start serves this.",
-                            placeholder="C:/Users/you/.litesuite/llm/basalt/packs/model.basalt",
+                            "/model picks it; blank uses the one model there is. /engine start "
+                            "serves this.",
+                            placeholder="blank, or /model",
                         )
                         yield from self._text_row(
-                            "basalt_packs_dir", "Basalt: second packs folder",
-                            "Blank is none. A folder of .basalt packs outside the install, such as "
-                            "one on another drive; /model lists its packs with the install's own.",
+                            "basalt_packs_dir", "Basalt: another models folder",
+                            "Blank is none. A folder of .basalt models kept elsewhere, such as on "
+                            "another drive; /model lists them with the others.",
                             placeholder="G:/Models/litesuite/basalt",
                         )
                         yield from self._text_row(
@@ -1407,6 +1400,13 @@ class SettingsBody(Widget):
                             "of its config. WARNING: route-tail-skip, route-prior and relaxed-drafting "
                             "are faster and change what the model writes; a start with one on says so.",
                             placeholder='{"prefill": "auto:16384"}',
+                        )
+                        yield self._section_header("basalt-advanced")
+                        yield from self._text_row(
+                            "basalt_root", "Basalt: your own build (folder)",
+                            "Leave empty: LiteTUI finds it, and /engine install gets or updates it. "
+                            "Only for a Basalt you built yourself and keep somewhere else.",
+                            placeholder="empty = automatic",
                         )
                 with TabPane("Voice", id="tab-voice"):
                     with VerticalScroll(classes="set-scroll"):

@@ -297,13 +297,17 @@ def _pick_server_config(app, then=None, typed: str | None = None) -> None:
     backend = app.backend
     eng, field, label = backend._engine, f"{backend._setting_prefix}_config", backend.label
     chosen = str(getattr(app.settings, field, "") or "").strip()
+    current = eng.chosen_config(app.settings) if chosen else None
     rows = []
     for path in eng.list_configs(app.settings):
         ctx = eng.config_context(eng.read_config(path))
         size = f"  · {ctx:,} context" if ctx else ""
-        mark = "  · current" if chosen and Path(chosen) == path else ""
+        mark = "  · current" if current == path else ""
         rows.append((str(path), f"{path.stem.removeprefix('strata-')}{size}{mark}"))
     if not rows:
+        if backend.name == "basalt":
+            _no_basalt_model(app)
+            return
         app.system_message(
             f"No prepared {label} models in {eng.install_root(app.settings)} — {backend._install_where}, "
             f"or set {backend._setting_prefix}_root in /settings."
@@ -345,6 +349,8 @@ def _pick_server_config(app, then=None, typed: str | None = None) -> None:
             app._discover_effort_scale(fresh=True)
         if then is not None:
             then()
+        elif backend.name == "basalt":
+            _offer_basalt(app)             # a model no installed Basalt runs: said now, not at the send
 
     match = _typed_row(app, rows, typed, label)
     if match is not None:
@@ -352,7 +358,35 @@ def _pick_server_config(app, then=None, typed: str | None = None) -> None:
         return
     pick(app, f"Select a {label} model (" + ("loaded when picked)" if then is not None
                                             else "served on the next /engine start)"),
-         rows, _picked, current=chosen)
+         rows, _picked, current=str(current or chosen))
+
+
+def _offer_basalt(app, need: str | None = None) -> None:
+    """Offer the install or update the chosen Basalt model needs, if it needs one."""
+    from litetui import basalt_installs, basalt_offer
+
+    lacking = basalt_installs.need(app.settings)
+    if lacking is None and need is None:
+        return
+    if lacking is not None:
+        app.system_message(str(lacking))
+    if not basalt_offer.person(app):
+        return
+    app.run_worker(basalt_offer.offer(app, lacking.need if lacking else need, lacking.root if lacking else None),
+                   exclusive=False, name="basalt-install")
+
+
+def _no_basalt_model(app) -> None:
+    from litetui import basalt_installs
+
+    folder = basalt_installs.models_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)      # so there is a folder to drop the file into
+    except OSError:
+        pass
+    app.system_message(f"No Basalt models on this PC yet. Save a .basalt model file into {folder}, then /model. "
+                       "Ready-made ones: https://huggingface.co/jesdga")
+    _offer_basalt(app)
 
 
 def _choose_model(app, target: str) -> None:
@@ -523,10 +557,10 @@ def _basalt_mark(app) -> str:
         return f"server answering at {host}"
     root = basalt_engine.basalt_root(app.settings)
     if not basalt_engine.engine_exe(root).is_file() or not basalt_engine.server_python(root).is_file():
-        return "not installed — set basalt_root to a Basalt install"
+        return "not installed — /engine install"
     count = len(basalt_engine.list_packs(app.settings))
     if not count:
-        return "installed, no pack in its packs folder"
+        return "installed, no model yet — /model says where to put one"
     return f"installed, {count} model{'' if count == 1 else 's'} — /engine start"
 
 
@@ -652,11 +686,14 @@ def _cmd_engine(app, name: str, arg: str) -> None:
     if verb == "vram" and getattr(backend, "name", "") == "basalt":
         _lend_vram(app, backend, rest[0] if rest else "")
         return
+    if verb in ("install", "update") and getattr(backend, "name", "") == "basalt":
+        _offer_basalt(app, "update")
+        return
     if verb != "start":
         if is_ninfer:
             usage = "/engine start [lanes] | stop | restart | status | lanes N"
         elif getattr(backend, "name", "") == "basalt":
-            usage = "/engine start | stop | restart | status | vram N|full"
+            usage = "/engine start | stop | restart | status | install | update | vram N|full"
         else:
             usage = "/engine start | stop | restart | status"
         app.system_message(usage)
@@ -728,7 +765,18 @@ async def _start_then_reconnect(app, backend) -> bool:
     _refresh_header(app)
     try:
         try:
-            msg = await backend.start_engine(notice=_starting, progress=_progress)
+            try:
+                msg = await backend.start_engine(notice=_starting, progress=_progress)
+            except llm_backend.BackendError as e:
+                from litetui import basalt_installs, basalt_offer
+
+                # Something LiteTUI can install is missing: ask, install, and go on with the start.
+                if not (isinstance(e, basalt_installs.EngineNeeded) and basalt_offer.person(app)):
+                    raise
+                app.system_message(str(e))
+                if not await basalt_offer.offer(app, e.need, e.root):
+                    return False
+                msg = await backend.start_engine(notice=_starting, progress=_progress)
         except llm_backend.BackendError as e:
             engine_autostart.remember_failure(app, e)      # T1338: a repeat of this exact start is declined
             app.system_message(str(e))
@@ -2004,7 +2052,8 @@ def _register(ctx) -> None:
             ("/engine",), _cmd_engine,
             palette="Local engine (NInfer, Strata, Xolotl, Basalt)",
             help="Start (NInfer: optionally with N lanes), stop, restart (stop then start, after a crash too) or check "
-                 "the NInfer, Strata, Xolotl or Basalt engine LiteTUI may own; lanes N sets NInfer's --max-concurrency.",
+                 "the NInfer, Strata, Xolotl or Basalt engine LiteTUI may own; lanes N sets NInfer's --max-concurrency; "
+                 "install gets or updates Basalt.",
             group="backend",
             order=55,
         )
@@ -2013,7 +2062,7 @@ def _register(ctx) -> None:
             ("/engine",), _cmd_engine,
             palette="Local engine (Strata, Xolotl, Basalt)",
             help="Start, stop, restart (stop then start, after a crash too) or check the Strata, Xolotl or Basalt "
-                 "engine LiteTUI may own.",
+                 "engine LiteTUI may own; install gets or updates Basalt.",
             group="backend",
             order=55,
         )

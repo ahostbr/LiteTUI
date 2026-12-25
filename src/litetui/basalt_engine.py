@@ -9,12 +9,12 @@ with a status, `POST /v1/load` and `/v1/unload`, OpenAI `/v1` + Anthropic `/v1/m
 this is `strata_engine` with the differences below, and everything else is `strata_engine`'s
 own code (`spawn_server`, `terminate_owned`, the port and GPU checks):
 
-  * WHERE. `basalt_root` (setting), else LiteSuite's `basaltRoot`, else `~/.litesuite/llm/basalt`:
-    a release archive or a build, i.e. `bin/basalt(.exe)`, `serve/`, `tools/`, `data/` and a
-    `.venv` with its requirements.
-  * A MODEL IS ONE FILE. There is no `strata-<model>.json`: each `*.basalt` under the install's
-    `packs/` or `models/` folder, or in `basalt_packs_dir` (a second folder, e.g. another drive),
-    is a prepared model, and THAT is the model list. `basalt_config` names the one to serve (the setting keeps Strata's name so `/model` is one door).
+  * WHERE. Found by itself (`basalt_installs`): the `basalt*` installs beside the other engines,
+    newest first, the first that can run the chosen pack. `basalt_root` is an expert's override;
+    `basalt_installer` installs and updates.
+  * A MODEL IS ONE FILE. There is no `strata-<model>.json`: each `*.basalt` in any install's
+    `packs/` or `models/` folder, in `basalt-models` or in `basalt_packs_dir` is a prepared
+    model, and THAT is the model list, each model once. `basalt_config` names the one to serve (the setting keeps Strata's name so `/model` is one door).
   * THE RUN CONFIG IS WRITTEN BY LITETUI. Basalt takes a version 2 JSON (`--config`); LiteTUI writes
     one beside its log from the settings (`run_config`), never into the install.
   * READY IS NOT "ANSWERING". The server prints its `ready` line and answers `/health` at once
@@ -32,11 +32,12 @@ in all), 36.9 GiB of experts pinned in RAM, loaded in about 40 s.
 from __future__ import annotations
 
 import json
+import mmap
 import os
 import struct
 from pathlib import Path
 
-from . import ninfer_engine, strata_engine, ttyguard
+from . import basalt_installs, strata_engine, ttyguard
 from .llm_backend import BackendError
 from .strata_engine import EngineStartFailed, OwnedEngine, terminate_owned  # noqa: F401 - the launcher API
 
@@ -84,16 +85,16 @@ ARCH_KV_DEFAULT = {INKLING_ARCH: "int8"}
 #: "a number from 1 to 100 is that many hundredths, at most 0.99" (serve/models/inkling2.py `effort_level`).
 #: An architecture not listed takes level names only (the Qwen dialect answers 400 to a number).
 ARCH_EFFORT_STEP = {INKLING_ARCH: 0.01}
-#: Folders of an install that hold packs.
-PACK_DIRS = ("packs", "models")
-#: The CUDA 13 runtime the engine links (docs/platforms.md: "on the library path").
+#: The CUDA 13 libraries the engine loads (docs/platforms.md). Releases link the CUDA runtime in and
+#: need cuBLAS only; an older build that names `cudart64_13.dll` needs that too.
 RUNTIME_DLL = "cudart64_13.dll"
+CUBLAS_DLLS = ("cublas64_13.dll", "cublasLt64_13.dll")
 
 
 def basalt_root(settings) -> Path:
-    """The install folder: the setting, else the one LiteSuite names, else beside its other engines."""
-    chosen = str(getattr(settings, "basalt_root", "") or "").strip() or strata_engine.litesuite_folder("basaltRoot")
-    return Path(chosen) if chosen else ninfer_engine.litesuite_llm_dir() / "basalt"
+    """The install the next start uses (`basalt_installs.pick`); with none, where one would be."""
+    found = basalt_installs.pick(settings, basalt_pack(settings))
+    return found if found is not None else basalt_installs.llm_dir() / "basalt"
 
 
 def engine_exe(root: Path) -> Path:
@@ -105,27 +106,21 @@ def server_python(root: Path) -> Path:
 
 
 def list_packs(settings) -> list[Path]:
-    """Every `.basalt` file in the install's pack folders and in `basalt_packs_dir` (a second
-    folder, such as one on another drive), sorted. THE MODEL LIST FOR THIS BACKEND."""
-    root = basalt_root(settings)
-    folders = [root / name for name in PACK_DIRS]
-    extra = str(getattr(settings, "basalt_packs_dir", "") or "").strip()
-    if extra:
-        folders.append(Path(extra))
-    found: set[Path] = set()
-    for folder in folders:
-        if folder.is_dir():
-            found.update(p for p in folder.glob("*.basalt") if p.is_file())
-    return sorted(found)
+    """The person's models, each once, sorted (`basalt_installs.packs`). THE MODEL LIST FOR THIS BACKEND."""
+    return basalt_installs.packs(settings)
 
 
 def basalt_pack(settings) -> Path | None:
-    """The pack to serve: the setting, else the ONE the install holds (two and no choice is None)."""
+    """The pack to serve: the setting, else the ONE there is (two and no choice is None). A saved
+    path in an engine folder is matched to the listed copy of that model, by name once it is gone."""
     chosen = str(getattr(settings, "basalt_config", "") or "").strip()
-    if chosen:
-        return Path(chosen)
-    found = list_packs(settings)
-    return found[0] if len(found) == 1 else None
+    if not chosen:
+        found = list_packs(settings)
+        return found[0] if len(found) == 1 else None
+    path = Path(chosen)
+    if path.is_file() and not basalt_installs.managed(path):
+        return path
+    return basalt_installs.same_model(path, list_packs(settings)) or path
 
 
 def read_config(path) -> dict | None:
@@ -671,11 +666,18 @@ def runtime_missing(root: Path) -> str | None:
     engine otherwise dies in a Windows dialog, or with a bare exit code nobody can read."""
     if os.name != "nt":
         return None
-    if (engine_exe(root).parent / RUNTIME_DLL).is_file() or _dll_on_path(RUNTIME_DLL):
+    needed = [*CUBLAS_DLLS]
+    try:
+        with open(engine_exe(root), "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+            if binary.find(RUNTIME_DLL.encode()) >= 0:
+                needed.append(RUNTIME_DLL)
+    except (OSError, ValueError):
+        pass
+    missing = [n for n in needed if not ((engine_exe(root).parent / n).is_file() or _dll_on_path(n))]
+    if not missing:
         return None
-    return (f"the CUDA 13 runtime ({RUNTIME_DLL}, cublas64_13.dll, cublasLt64_13.dll) is neither beside "
-            f"{engine_exe(root)} nor on PATH — install the CUDA 13 runtime or copy those files there; "
-            "nothing was started.")
+    return (f"the CUDA 13 runtime ({', '.join(missing)}) is neither beside "
+            f"{engine_exe(root)} nor on PATH; nothing was started.")
 
 
 def python_too_old(root: Path) -> str | None:
@@ -705,20 +707,29 @@ def python_too_old(root: Path) -> str | None:
 def launch_plan(settings) -> tuple[list[str], Path, dict, str]:
     """(argv, cwd, the config that will run, host) for the next start, or BackendError naming
     what is missing. Pure apart from reading the install; spawns nothing."""
-    root = basalt_root(settings)
-    python, exe = server_python(root), engine_exe(root)
-    if not python.is_file() or not exe.is_file() or not (root / "serve" / "server.py").is_file():
-        raise BackendError(
-            f"Basalt is not installed at {root} — unpack a release there or build it "
-            f"({BASALT_REPO_URL}), make its .venv from requirements.txt, then set basalt_root to that folder.")
-    missing = runtime_missing(root) or python_too_old(root)
-    if missing:
-        raise BackendError(missing)
+    own = basalt_installs.override_root(settings)
     pack = basalt_pack(settings)
-    if pack is None or read_config(pack) is None:
+    if pack is not None and read_config(pack) is None:
+        pack = None
+    if own is not None:
+        root = own
+        if not server_python(root).is_file() or not engine_exe(root).is_file() or not (root / "serve" / "server.py").is_file():
+            raise BackendError(
+                f"Your own Basalt build at {root} is incomplete (bin/basalt, serve/server.py and .venv). Empty "
+                "Settings > Basalt > Advanced > 'your own build' and LiteTUI uses its own.")
+        missing = runtime_missing(root) or python_too_old(root)
+        if missing:
+            raise BackendError(missing)
+    else:
+        lacking = basalt_installs.need(settings)
+        if lacking is not None:
+            raise lacking
+        root = basalt_root(settings)
+    python, exe = server_python(root), engine_exe(root)
+    if pack is None:
         raise BackendError(
-            "no Basalt model chosen — /model to pick one (each .basalt file in the install's packs "
-            "folder or in basalt_packs_dir is a prepared model), or set basalt_config.")
+            "no Basalt model chosen — /model to pick one. No model yet? Save a .basalt model file into "
+            f"{basalt_installs.models_dir()}.")
     host = default_host(settings)
     port = host.rsplit(":", 1)[-1]
     if not port.isdigit():

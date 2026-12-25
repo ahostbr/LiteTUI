@@ -346,7 +346,7 @@ def test_launch_plan_runs_the_server_itself_on_a_config_written_beside_the_log(t
 def test_what_is_missing_is_said_in_words(tmp_path, monkeypatch):
     settings = _Settings()
     settings.basalt_root = str(tmp_path / "nowhere")
-    with pytest.raises(BackendError, match="github.com/jesdga95/basalt"):
+    with pytest.raises(BackendError, match="own Basalt build at .* is incomplete"):
         eng.launch_plan(settings)
     settings, (first, _second) = _install(tmp_path, "a", "b")
     with pytest.raises(BackendError, match="/model to pick one"):
@@ -366,20 +366,25 @@ def test_what_is_missing_is_said_in_words(tmp_path, monkeypatch):
 
 def test_the_cuda_runtime_counts_beside_the_exe_or_in_a_path_folder(tmp_path, monkeypatch):
     """Basalt 0.7.0's archive ships no CUDA DLLs; the toolkit's bin\\x64 on PATH is enough. shutil.which never
-    matches a .dll (PATHEXT), which refused every 0.7.0 start (2026-12-05)."""
+    matches a .dll (PATHEXT), which refused every 0.7.0 start (2026-12-05). cuBLAS is what every release
+    needs; the CUDA runtime only for a build whose executable names it."""
     monkeypatch.setattr(eng.os, "name", "nt")
     root = tmp_path / "basalt"
     (root / "bin").mkdir(parents=True)
     cuda = tmp_path / "cuda" / "bin" / "x64"
     cuda.mkdir(parents=True)
     monkeypatch.setenv("PATH", str(tmp_path / "elsewhere"))
-    assert "CUDA 13 runtime" in _REAL_RUNTIME_MISSING(root)
-    (cuda / eng.RUNTIME_DLL).write_bytes(b"")
+    assert "cublas64_13.dll" in _REAL_RUNTIME_MISSING(root)
+    for name in eng.CUBLAS_DLLS:
+        (cuda / name).write_bytes(b"")
     monkeypatch.setenv("PATH", f"{tmp_path / 'elsewhere'}{eng.os.pathsep}{cuda}{eng.os.pathsep}")
     assert _REAL_RUNTIME_MISSING(root) is None                                  # on PATH
     monkeypatch.setenv("PATH", "")
-    (root / "bin" / eng.RUNTIME_DLL).write_bytes(b"")
+    for name in eng.CUBLAS_DLLS:
+        (root / "bin" / name).write_bytes(b"")
     assert _REAL_RUNTIME_MISSING(root) is None                                  # beside the exe
+    (root / "bin" / "basalt.exe").write_bytes(b"MZ\0cudart64_13.dll\0")
+    assert "cudart64_13.dll" in _REAL_RUNTIME_MISSING(root)
 
 
 def test_a_venv_older_than_the_servers_own_minimum_is_refused_before_a_start(tmp_path):
