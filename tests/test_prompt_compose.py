@@ -95,6 +95,10 @@ def _reference(a) -> str:
     # tools text, the deferred list and the skills index that every conversation on one server shares.
     if a.convo_dir is not None:
         base = (base + m.memory_prompt(a.convo_id, a._agent_session.memory_root)).strip()
+    # With tools on, one sentence says independent calls go out together (independent literal).
+    if a.tools_enabled:
+        base += ("\n\nTool calls sent in one response run at the same time where they can: put independent calls "
+                 "together in one response, and put a call that needs another's result in a later one.")
     # T1124's required final recap is appended after every composed section.
     # Independent literal: sharing the app's value would hide a missing suffix.
     return "# BUILDER ROLE "+ "\u2014 Builder Mode\n\n" + base + (

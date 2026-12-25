@@ -148,9 +148,9 @@ def popen(cmd, *, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     return proc
 
 
-#: The ONE cancellable child. Tools execute sequentially in the agent loop,
-#: so a single slot is the honest data structure — a registry keyed by call
-#: id would imply a concurrency the loop does not have. It lives in the
+#: The cancellable foreground child: the newest one. Shells that run side by side
+#: (parallel_tools) keep the earlier ones in "beside", so Cancel reaches all of
+#: them; `tasks.publish_process` / `finish_process` own that list. It lives in the
 #: envelope because child-process lifecycle is the envelope's charter: the
 #: bash tool writes the slot, the app's cancel button reads it.
 CANCELLABLE: dict = {"proc": None, "cancelled": False, "kill_confirmed": True}

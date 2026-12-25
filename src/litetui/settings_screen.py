@@ -1607,7 +1607,7 @@ class SettingsBody(Widget):
                             placeholder="30",
                         )
                         yield from self._switch_row(
-                            "parallel_tool_calls", "Parallel tool calls (trial)",
+                            "parallel_tool_calls", "Background the shells of a round",
                             "ON: the model is asked to batch independent read-only calls, "
                             "and a round's leading read-only calls run at the same time. "
                             "Results still land in call order. Writes, edits and shells "

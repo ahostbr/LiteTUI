@@ -143,8 +143,11 @@ def promote_process(slot: ProcessSlot, task: Task, foreground: dict) -> None:
     with _PROCESS_LOCK:
         slot.task = task
         task.proc = slot.proc
-        if foreground.get("proc") is slot.proc:
-            foreground["proc"] = None
+        beside = foreground.get("beside") or []
+        if slot.proc in beside:
+            beside.remove(slot.proc)
+        elif foreground.get("proc") is slot.proc:
+            _next_foreground(foreground)
 
 
 def publish_process(slot: ProcessSlot, proc: object, foreground: dict) -> tuple[Task | None, bool]:
@@ -153,8 +156,23 @@ def publish_process(slot: ProcessSlot, proc: object, foreground: dict) -> tuple[
         if slot.task is not None:
             slot.task.proc = proc
             return slot.task, slot.task.state == KILLED
+        current = foreground.get("proc")
+        if current is not None and current is not proc:  # side by side: keep both reachable
+            foreground.setdefault("beside", []).append(current)
+            if foreground.get("cancelled"):
+                current.cancelled_by_user = True
         foreground.update(proc=proc, cancelled=False, kill_confirmed=True)
         return None, False
+
+
+def _next_foreground(foreground: dict) -> None:
+    """The newest child is gone: the one beside it takes the slot, with its own cancel state."""
+    beside = foreground.get("beside") or []
+    other = beside.pop() if beside else None
+    foreground["proc"] = other
+    if other is not None:
+        foreground.update(cancelled=getattr(other, "cancelled_by_user", False) is True,
+                          kill_confirmed=getattr(other, "kill_confirmed", True) is not False)
 
 
 def finish_process(slot: ProcessSlot | None, task: Task | None, proc: object,
@@ -163,15 +181,20 @@ def finish_process(slot: ProcessSlot | None, task: Task | None, proc: object,
     with _PROCESS_LOCK:
         if task is not None or (slot is not None and slot.task is not None):
             return False, True
+        beside = foreground.get("beside") or []
+        if proc in beside:
+            beside.remove(proc)
+            return (consume_cancelled and getattr(proc, "cancelled_by_user", False) is True,
+                    getattr(proc, "kill_confirmed", True) is not False)
         current = foreground.get("proc")
         if current is not None and current is not proc:
             return False, True
-        if current is proc:
-            foreground["proc"] = None
         cancelled = bool(foreground.get("cancelled", False)) if consume_cancelled else False
         confirmed = bool(foreground.get("kill_confirmed", True))
         if consume_cancelled:
             foreground["cancelled"] = False
+        if current is proc:
+            _next_foreground(foreground)
         return cancelled, confirmed
 
 

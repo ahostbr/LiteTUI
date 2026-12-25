@@ -36,6 +36,7 @@ import json
 import os
 import queue
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -529,6 +530,7 @@ class HTTPMCPServer:
         self.cwd = cwd
         self._log = log_handle
         self.url = str(cfg.get("url") or "").strip()
+        self._wire_url: str | None = None  # see _connect_url
         #: Extra headers (e.g. Authorization) merged over the defaults. The
         #: bridge endpoint is auth-exempt on loopback, so this is usually empty.
         self.headers = {str(k): str(v) for k, v in (cfg.get("headers") or {}).items()}
@@ -539,13 +541,33 @@ class HTTPMCPServer:
         self._lock = threading.Lock()
         self._id = 0
 
+    def _connect_url(self) -> str:
+        """`localhost` in the config, IPv4 loopback on the wire when that answers.
+
+        MEASURED 2026-12-25: urllib tries ::1 first, the LiteSuite bridge listens on 127.0.0.1
+        only, and Windows takes 2.03 s to give up on a refused connect, so every MCP call cost
+        2.2 s instead of 0.2 s. A server on ::1 only keeps `localhost`."""
+        if self._wire_url is None:
+            url = urlparse(self.url)
+            if url.hostname != "localhost" or url.username:
+                self._wire_url = self.url
+            else:
+                port = url.port or (443 if url.scheme == "https" else 80)
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1.0).close()
+                except OSError:
+                    return self.url  # nothing there (yet): ask again at the next request
+                self._wire_url = (self.url if url.scheme == "https"  # the certificate names localhost
+                                  else url._replace(netloc=f"127.0.0.1:{port}").geturl())
+        return self._wire_url
+
     def _post(self, payload: dict, timeout: float) -> dict:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         # Config cannot impersonate a seat, even with alternate header casing.
         headers.update({k: v for k, v in self.headers.items()
                         if k.lower() != "x-litesuite-agent-id"})
-        req = urllib.request.Request(self.url, data=data, method="POST", headers=headers)
+        req = urllib.request.Request(self._connect_url(), data=data, method="POST", headers=headers)
         # Suite-only attribution: never leak seat identity to an unrelated MCP host.
         endpoint = urlparse(self.url)
         if (self.name == "litesuite-tools" and endpoint.scheme == "http"
@@ -582,15 +604,16 @@ class HTTPMCPServer:
         return msg
 
     def _request(self, method: str, params: dict | None = None, timeout: float = CALL_TIMEOUT) -> dict:
-        # The lock serializes requests per server — the same bound the stdio
-        # transport gets from call() holding self._lock.
+        # The lock guards only the id: every request is its own POST with its own reply, so calls
+        # to one server may overlap (which of them may is parallel_tools' decision). The stdio
+        # transport shares one pipe and stays serial.
         with self._lock:
             self._id += 1
             rid = self._id
-            msg = self._post(
-                {"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}},
-                timeout,
-            )
+        msg = self._post(
+            {"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}},
+            timeout,
+        )
         if "error" in msg:
             err = msg["error"]
             raise MCPError(f"{err.get('code')}: {err.get('message')}")
@@ -1306,6 +1329,14 @@ stdio or HTTP by entry shape — and exposes specs + a dispatch map."""
                     }
                 )
         return specs
+
+    def hints(self, name: str) -> dict:
+        """The MCP annotations the server gave for `mcp__<server>__<tool>`, {} when it gave none."""
+        for sname, tools in self._inventories().items():
+            for t in tools:
+                if name == f"mcp__{sname}__{t.get('name')}":
+                    return t.get("annotations") or {}
+        return {}
 
     def dispatch_for(self, name: str):
         # Looking up policy/dispatch must never start a server. The returned

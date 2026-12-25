@@ -3917,6 +3917,7 @@ class LiteTUI(App):
         # the user: "not everything should be backgroundable"): the flag on any other
         # tool is dropped, and the auto-promotion below never applies to it.
         may_bg = tasks_mod.backgroundable(name)
+        from litetui import parallel_tools
         # 🔴 A BACKGROUNDABLE TOOL'S HOME MUST EXIST BEFORE ANY SIDE EFFECT (T0132).
         # Auto-promotion hands over a call that is ALREADY RUNNING, and a
         # materialise failure at `_start_background` would then leave that work
@@ -3939,6 +3940,7 @@ class LiteTUI(App):
         aw = asyncio.to_thread(fn, args)
         if run_hooks:
             aw = self._observe_tool_outcome(name, dict(args), aw, hook_profile, hook_context)
+        parallel_tools.launched()  # authorized: the next call of this run may start
         if background:
             return self._start_background(name, args, aw), True
         process_slot = tasks_mod.ProcessSlot() if may_bg else None
@@ -3954,6 +3956,7 @@ class LiteTUI(App):
         if not done:
             return self._start_background(name, args, fut, promoted_after=limit,
                                           process_slot=process_slot), True
+        await parallel_tools.in_call_order()  # the loop breaker records in call order
         try:
             result = str(fut.result())
         except Exception as e:
@@ -4000,6 +4003,27 @@ class LiteTUI(App):
         if plan:
             self._rpc_emit({"type": "parallel_tools", "calls": len(calls), "backgrounded": len(plan)})
         return {parsed[k][0] for k in plan}
+
+    def _overlap_waves(self, calls) -> dict[int, list]:
+        """The round's runs of calls that may overlap (parallel_tools.overlap_waves), keyed by the
+        first call's index: [(index, name, args), ...]. A run of one is left to the loop."""
+        if len(calls) < 2:
+            return {}
+        from litetui import parallel_tools
+        parsed = []
+        for i, slot in calls:
+            try:
+                args = json.loads(slot["arguments"] or "{}")
+            except Exception:  # noqa: BLE001 - unreadable arguments run alone; the loop reports them
+                args = None
+            parsed.append((i, slot["name"], args if isinstance(args, dict) else None))
+
+        def describe(name, args):
+            hints = self.mcp.hints(name) if name.startswith("mcp__") else None
+            return parallel_tools.describe(name, args, hints=hints)
+
+        waves = parallel_tools.overlap_waves([(name, args) for _, name, args in parsed], describe)
+        return {parsed[wave[0]][0]: [parsed[k] for k in wave] for wave in waves if len(wave) > 1}
 
     def _subagent_child_is_local(self, args) -> bool:
         """Will this subagent call's child run on a local engine, and may it (the expert toggle)? The same route
@@ -4281,9 +4305,10 @@ class LiteTUI(App):
         from litetui import seat_prompts
         launch = seat_prompts.launch_text(self)
         base = self._with_ordinary_instructions(self.plugins.compose_prompt(replace=replace))
-        if getattr(self.settings, "parallel_tool_calls", False) and getattr(self, "tools_enabled", False):
-            from litetui.parallel_tools import PROMPT_NOTE  # T1455
-            base += "\n\n" + PROMPT_NOTE
+        if getattr(self, "tools_enabled", False):
+            from litetui.parallel_tools import OVERLAP_NOTE, PROMPT_NOTE  # T1455
+            base += "\n\n" + (PROMPT_NOTE if getattr(self.settings, "parallel_tool_calls", False)
+                               else OVERLAP_NOTE)
         from litetui.language_dialog import language_line
         # Ryan 2026-12-04: the preferred language goes in the system prompt for all thinking and answers. A first
         # run with no one to ask uses English for that session only (`_language_fallback`, never saved).
@@ -8929,6 +8954,9 @@ class LiteTUI(App):
         ttyguard.CANCELLABLE["cancelled"] = True
         self.notify("Cancelling…", timeout=2)
         self._cancel_tool_tree(proc.pid, proc)
+        for other in list(ttyguard.CANCELLABLE.get("beside") or ()):  # shells running side by side
+            other.cancelled_by_user = True
+            self._cancel_tool_tree(other.pid, other)
 
     @work(thread=True, group="cancel")
     def _cancel_tool_tree(self, pid: int, proc=None) -> None:
@@ -8951,6 +8979,8 @@ class LiteTUI(App):
         Textual has a thread worker; this is what it is for.
         """
         killed = ttyguard.kill_tree(pid, proc)
+        if proc is not None:
+            proc.kill_confirmed = killed
         # Handed to the result formatter through the envelope, so the MODEL is
         # told the same thing the user is. Two audiences, one truth.
         #
@@ -8961,7 +8991,8 @@ class LiteTUI(App):
         # communicate() is still blocked and cannot read anything until well
         # after this line. The failure case, the one that must not be
         # mis-reported, is the one that is ordered.
-        ttyguard.CANCELLABLE["kill_confirmed"] = killed
+        if proc not in (ttyguard.CANCELLABLE.get("beside") or ()):
+            ttyguard.CANCELLABLE["kill_confirmed"] = killed
         if killed:
             self.call_from_thread(
                 self.notify,
@@ -10810,13 +10841,31 @@ class LiteTUI(App):
             # T1455-C: with parallel_tool_calls on, all but the last of a round's shell calls
             # start in the background (the existing T499 path), so they run side by side.
             bg_plan = self._parallel_background_plan(sorted(tool_acc.items()))
+            # Independent calls start together and are collected below in call order (parallel_tools).
+            runs = self._overlap_waves(sorted(tool_acc.items()))
+            running: dict = {}
             # Execute each tool call, display the result, feed it back.
             for i, slot in sorted(tool_acc.items()):
+                if i in runs and not self._stop_requested:
+                    from litetui import parallel_tools
+                    previous = None
+                    try:
+                        for j, run_name, run_args in runs[i]:
+                            if self._stop_requested:  # denied or stopped: the rest never start
+                                break
+                            if j in bg_plan:
+                                run_args["background"] = True
+                            previous = running[j] = await parallel_tools.start(
+                                self._execute_tool(run_name, run_args), previous)
+                    except asyncio.CancelledError:
+                        for task in running.values():
+                            task.cancel()
+                        raise
                 name = slot["name"]
                 args_json = slot["arguments"] or "{}"
                 tc_id = slot.get("id") or f"call_{i}"
                 msg = tool_msgs.get(i)
-                if self._stop_requested:
+                if self._stop_requested and i not in running:
                     result, ok = "[cancelled] not executed — turn stopped", False
                 else:
                     try:
@@ -10830,7 +10879,15 @@ class LiteTUI(App):
                     else:
                         if i in bg_plan:
                             args["background"] = True  # T1455-C: _execute_tool's T499 path
-                        result, ok = await self._execute_tool(name, args)
+                        if i in running:
+                            try:
+                                result, ok = await running.pop(i)
+                            except BaseException:  # a force-stop or a crash takes the run with it
+                                for task in running.values():
+                                    task.cancel()
+                                raise
+                        else:
+                            result, ok = await self._execute_tool(name, args)
                         if ok and name not in {"self_compact", "tool_search"}:
                             self.self_compaction.progress()
                 # ── one hygiene point for every tool result ──────────
