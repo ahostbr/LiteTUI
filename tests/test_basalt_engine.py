@@ -271,6 +271,7 @@ def test_settings_says_what_blank_vision_means_for_the_chosen_pack(tmp_path):
 ])
 def test_a_load_option_basalt_would_refuse_is_refused_before_anything_starts(tmp_path, field, value, words):
     settings, (pack,) = _install(tmp_path, "m")
+    _pack_with_arch(pack, "qwen4exp")
     setattr(settings, field, value)
     with pytest.raises(BackendError, match=words) as exc:
         eng.run_config(settings, pack, 8091)
@@ -681,6 +682,29 @@ def test_the_start_notice_and_the_model_pick_say_the_number_that_is_sent(tmp_pat
     monkeypatch.setattr(model_switch.context_choice, "ask", lambda app, b, m, then: then(500000))
     model_switch._pick_server_config(app)
     assert f"Context: {sent:,} tokens" in said[-1] and "at 500,000 tokens" not in said[-1]
+
+
+@pytest.mark.parametrize("arch,stated,asked,sent", [
+    ("somethingnew", None, 500000, 500000),
+    ("somethingnew", None, 4000000, 4000000),
+    ("hy4flash", None, 500000, 500000),
+    ("hy4flash", None, 2000000, 1048576),
+    ("somethingnew", 262144, 500000, 262144),
+])
+def test_only_a_known_limit_lowers_the_context(tmp_path, arch, stated, asked, sent):
+    settings, (pack,) = _install(tmp_path, "m")
+    _gguf_pack(pack, arch, stated)
+    settings.basalt_config = str(pack)
+    settings.basalt_max_context = asked
+    assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == sent
+    assert (eng.context_note(settings) is None) == (sent == asked)
+    settings.basalt_max_context = None
+    settings.basalt_extra_settings = json.dumps({"max-context": asked})
+    if sent == asked:
+        assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == asked
+    else:
+        with pytest.raises(BackendError, match=f"past the model's trained {sent}"):
+            eng.run_config(settings, pack, 8091)
 
 
 def test_has_inkling_pack_looks_at_every_listed_pack(tmp_path):
