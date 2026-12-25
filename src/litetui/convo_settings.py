@@ -71,6 +71,8 @@ class ConvoSettings:
     #: Additive execution snapshot; legacy top-level choices remain authoritative.
     schema_version: int = 2
     execution: dict = field(default_factory=dict)
+    #: settings.AUTO_BG_MARK: whatever this build writes has had its 30 -> 5 step.
+    tool_auto_background_5s: bool = True
 
 
 #: The global `Settings` attribute each field is born from. A field absent here
@@ -132,12 +134,14 @@ def load(convo_dir: Path) -> ConvoSettings:
         if k in known:
             valid = (isinstance(v, dict) if k in ('execution', 'llama_load', 'lmstudio_load')
                      else type(v) is int and v in (1, 2) if k == 'schema_version'
-                     else v is None or type(v) is bool if k == 'seat_spawned'
+                     else v is None or type(v) is bool if k in ('seat_spawned', 'tool_auto_background_5s')
                      else v is None or isinstance(v, str))
             if valid:
                 setattr(cs, k, v)
             else:
                 cs._diagnostics.append(f'Invalid value for {k}')
+    from litetui.settings import step_auto_background
+    step_auto_background(raw, cs.execution)
     return cs
 
 

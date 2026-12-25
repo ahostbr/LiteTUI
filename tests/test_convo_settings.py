@@ -547,7 +547,7 @@ def test_EVERY_declared_field_has_a_writer_or_is_named_as_carried_only(owned_ses
     from pathlib import Path as _P
 
     app_src = _P(app_mod.__file__).read_text(encoding="utf-8")
-    carried_only = {"seat_name", "seat_id", "seat_tier", "schema_version", "execution"}  # snapshot metadata authored by born_from/service
+    carried_only = {"seat_name", "seat_id", "seat_tier", "schema_version", "execution", "tool_auto_background_5s"}  # snapshot metadata authored by born_from/service
 
     missing = []
     for f in fields_of(cs_mod.ConvoSettings):

@@ -536,7 +536,7 @@ class Settings:
     tool_iterations: int = 48
     #: T517 — a FOREGROUND tool call still running after this many seconds is moved
     #: to a background task on its own (the result arrives later as a message). 0 = never.
-    tool_auto_background_s: int = 30
+    tool_auto_background_s: int = 5
     #: T1455 (Ryan 2026-12-01: "test this with a flag on and off . get the results and decide if
     #: its perm"). On: the prompt asks the model to batch independent read-only calls, and a
     #: round's leading read-only calls run concurrently (results still land in call order).
@@ -970,6 +970,33 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         return current
 
 
+#: Present beside a saved `tool_auto_background_s` once the old default (30) has had its one step to 5,
+#: so a 30 chosen afterwards stays. Every writer of that value adds it.
+AUTO_BG_MARK = "tool_auto_background_5s"
+
+
+def step_auto_background(raw: dict, values: dict | None = None) -> bool:
+    """A saved 30 with no mark becomes 5. `values` is where the setting sits (a conversation's
+    `execution`); the mark is on `raw`. True when the value changed."""
+    values = raw if values is None else values
+    if raw.get(AUTO_BG_MARK) or values.get("tool_auto_background_s") != 30:
+        return False
+    values["tool_auto_background_s"] = 5
+    raw[AUTO_BG_MARK] = True
+    return True
+
+
+def _migrate_auto_background_file(path: Path) -> None:
+    from litetui.settings_service import _read, _write
+    from litetui.shared_state import coordinated_write
+
+    if step_auto_background(_read(path)[0]):
+        with coordinated_write(path):
+            raw, _ = _read(path)
+            if step_auto_background(raw):
+                _write(path, raw)
+
+
 def load(root: Path | None = None) -> Settings:
     """Defaults, then the settings file, then the environment."""
     s = Settings()
@@ -986,6 +1013,10 @@ def load(root: Path | None = None) -> Settings:
         secret_at_rest.migrate_file(p)  # seal a key saved by an older build
     except (OSError, ValueError):
         pass  # tolerant load; the plaintext still reads, and the next save seals it
+    try:
+        _migrate_auto_background_file(p)
+    except (OSError, ValueError):
+        pass  # tolerant load; tried again at the next start
     if p.exists():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
@@ -1107,6 +1138,9 @@ def _save_locked(s: Settings, root: Path | None = None) -> Path:
         merged.update({k: to_disk(k, v) for k, v in current.items()})
     else:
         merged.update({k: to_disk(k, v) for k, v in current.items() if base.get(k) != v})
+
+    if "tool_auto_background_s" in merged:
+        merged[AUTO_BG_MARK] = True
 
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".settings-", suffix=".json")
     try:

@@ -140,6 +140,8 @@ class SettingsService:
         execution = convo.get('execution', {})
         if not isinstance(execution, dict):
             raise ValueError('Invalid conversation execution snapshot')
+        execution = dict(execution)
+        st.step_auto_background(dict(convo), execution)
         for key, value in execution.items():
             if key in SETTING_SPECS and SETTING_SPECS[key].scope == SettingScope.CONVERSATION:
                 setattr(saved, key, st._coerce(key, value, getattr(saved, key)))
@@ -249,6 +251,8 @@ class SettingsService:
                         execution = raw.setdefault('execution', {})
                         if not isinstance(execution, dict):
                             raise ValueError('Invalid conversation execution snapshot')
+                        st.step_auto_background(raw, execution)  # before the patch: a chosen 30 stays
+                        raw[st.AUTO_BG_MARK] = True
                         execution_keys = {k for k, spec in SETTING_SPECS.items()
                                           if spec.scope == SettingScope.CONVERSATION
                                           # convo_settings.from_global (af595454): the subagent
@@ -292,6 +296,8 @@ class SettingsService:
                     else:
                         from litetui.secret_at_rest import to_disk
                         raw.update({c.key: to_disk(c.key, deepcopy(c.value)) for c in patch})
+                        if 'tool_auto_background_s' in raw:
+                            raw[st.AUTO_BG_MARK] = True
                     revision = _write(path, raw)
                 results.append(PersistenceDestinationResult(str(path), scope, True,
                                revision=revision, fields=keys))
