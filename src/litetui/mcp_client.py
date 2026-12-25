@@ -36,6 +36,7 @@ import json
 import os
 import queue
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -529,6 +530,7 @@ class HTTPMCPServer:
         self.cwd = cwd
         self._log = log_handle
         self.url = str(cfg.get("url") or "").strip()
+        self._wire_url: str | None = None  # see _connect_url
         #: Extra headers (e.g. Authorization) merged over the defaults. The
         #: bridge endpoint is auth-exempt on loopback, so this is usually empty.
         self.headers = {str(k): str(v) for k, v in (cfg.get("headers") or {}).items()}
@@ -539,13 +541,33 @@ class HTTPMCPServer:
         self._lock = threading.Lock()
         self._id = 0
 
+    def _connect_url(self) -> str:
+        """`localhost` in the config, IPv4 loopback on the wire when that answers.
+
+        MEASURED 2026-12-25: urllib tries ::1 first, the LiteSuite bridge listens on 127.0.0.1
+        only, and Windows takes 2.03 s to give up on a refused connect, so every MCP call cost
+        2.2 s instead of 0.2 s. A server on ::1 only keeps `localhost`."""
+        if self._wire_url is None:
+            url = urlparse(self.url)
+            if url.hostname != "localhost" or url.username:
+                self._wire_url = self.url
+            else:
+                port = url.port or (443 if url.scheme == "https" else 80)
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1.0).close()
+                except OSError:
+                    return self.url  # nothing there (yet): ask again at the next request
+                self._wire_url = (self.url if url.scheme == "https"  # the certificate names localhost
+                                  else url._replace(netloc=f"127.0.0.1:{port}").geturl())
+        return self._wire_url
+
     def _post(self, payload: dict, timeout: float) -> dict:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         # Config cannot impersonate a seat, even with alternate header casing.
         headers.update({k: v for k, v in self.headers.items()
                         if k.lower() != "x-litesuite-agent-id"})
-        req = urllib.request.Request(self.url, data=data, method="POST", headers=headers)
+        req = urllib.request.Request(self._connect_url(), data=data, method="POST", headers=headers)
         # Suite-only attribution: never leak seat identity to an unrelated MCP host.
         endpoint = urlparse(self.url)
         if (self.name == "litesuite-tools" and endpoint.scheme == "http"
