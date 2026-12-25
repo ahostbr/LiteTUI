@@ -49,13 +49,10 @@ BASALT_READY_MARKER = "weights  loaded"
 BASALT_START_TIMEOUT_S = 900
 #: Basalt's own default is 8080, which Strata's installs and LiteSuite's Whisper also use.
 BASALT_DEFAULT_PORT = 8091
-#: The model's trained positions (docs/configuration: rope-scaling extends past it).
-BASALT_TRAINED_CONTEXT = 262144
 #: Basalt's own default is 8,192 tokens; an agent session needs more. Used when nothing is set.
 BASALT_DEFAULT_CONTEXT = 131072
-#: Where a model's own limits differ from the Flash-Next numbers above, by the architecture its
-#: pack names (the `arch` of the pack's `meta` section). Inkling 2 Mini trains to 1,048,576 tokens
-#: and its engine takes `--kv fp16|fp8|int8` (src/models/inkling2/adapter.cpp; int8 since Basalt
+#: Where a model's own limits differ from Flash-Next's, by the architecture its pack names
+#: (the `arch` of the pack's `meta` section). Inkling 2 Mini's engine takes `--kv fp16|fp8|int8` (src/models/inkling2/adapter.cpp; int8 since Basalt
 #: 0.5.7, #552: an fp16 scale per 64 channels, 18 KiB a position against fp16's 32). With the KV
 #: setting blank, Inkling runs int8 (ARCH_KV_DEFAULT); the setting still chooses fp16 or fp8.
 #: Measured 2026-11-29 on an RTX 5090, Inkling-2-Mini-Uncensored-NVFP4-MX8-DFlash2, 500K context,
@@ -63,7 +60,23 @@ BASALT_DEFAULT_CONTEXT = 131072
 #: free at ~223K against 1.0 GB; below 200K the two matched. Basalt's precision page puts int8 at
 #: 0.00343 KLD against fp16's 0.00304.
 INKLING_ARCH = "inkling2"
-ARCH_TRAINED_CONTEXT = {INKLING_ARCH: 1048576}
+#: The longest context of each architecture, for a pack that does not state its own. An architecture
+#: not listed has no limit here: the number goes to the engine, which decides. Sources are Basalt's docs
+#: (docs/models/); `rope-scaling` goes past a trained length (docs/configuration).
+ARCH_TRAINED_CONTEXT = {
+    # qwen38-flash-next.md (models.json maxContext); Qwen4-35B-A3B shares the arch and its packs say 1,048,576
+    "qwen4exp": 262144,
+    "qwen35": 262144,          # qwen38-27b.md, "up to the model's 262,144"
+    "qwen35moe": 262144,       # qwen36-35b-a3b.md, "up to 262,144"
+    "gemma4": 262144,          # gemma4.md, "up to the models' 262,144"
+    "deepseek41": 1048576,     # deepseek41.md, "up to the pack's 1,048,576"
+    "ernie55": 1048576,        # ernie55.md, "1,024 to 1,048,576"
+    "glm5next": 1048576,       # models.json, GLM-5.3-Flash maxContext
+    "hy4flash": 1048576,       # hy4-flash.md, "up to 1,048,576"; the tencent/Hy4.1-flash card says 1M
+    INKLING_ARCH: 1048576,     # inkling2.md, "1,024 to 1,048,576"
+    "mistral5": 1048576,       # mistral5.md, "the model's training length"
+    "museglimmer": 1048576,    # museglimmer.md, "up to 1,048,576"
+}
 ARCH_KV_CHOICES = {INKLING_ARCH: ("fp16", "fp8", "int8")}
 ARCH_KV_DEFAULT = {INKLING_ARCH: "int8"}
 #: How Basalt carries a reasoning NUMBER for an architecture (T1398-B): its request parser takes a whole
@@ -152,18 +165,20 @@ def context_for(settings) -> int:
     return BASALT_DEFAULT_CONTEXT
 
 
-def trained_context(pack) -> int:
+def trained_context(pack) -> int | None:
     """The most context this pack's model takes: the pack's own number first (Qwen4-35B-A3B and Flash-Next
-    share the qwen4exp arch but train to 1,048,576 and 262,144 tokens), else the per-architecture table."""
-    return pack_trained_context(pack) or ARCH_TRAINED_CONTEXT.get(pack_arch(pack), BASALT_TRAINED_CONTEXT)
+    share the qwen4exp arch but train to 1,048,576 and 262,144 tokens), else the per-architecture table,
+    else None: not known, so LiteTUI limits nothing."""
+    return pack_trained_context(pack) or ARCH_TRAINED_CONTEXT.get(pack_arch(pack))
 
 
 def within_trained(context, pack, entry):
-    """The context setting is a wish, the model's own maximum is the limit: the smaller of the two. An
+    """The context setting is a wish, the model's own maximum, when known, is the limit: the smaller of the two. An
     `entry` (Basalt keys for the model) with RoPE scaling on goes past it on purpose: sent as written."""
     if type(context) is not int or entry.get("rope-scaling") in ("linear", "yarn"):
         return context
-    return min(context, trained_context(pack))
+    trained = trained_context(pack)
+    return context if trained is None else min(context, trained)
 
 
 def context_note(settings) -> str | None:
