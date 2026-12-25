@@ -637,6 +637,29 @@ def test_the_context_setting_is_a_wish_and_the_models_own_maximum_is_the_limit(t
         sent()
 
 
+@pytest.mark.parametrize("kind", ["linear", "yarn"])
+def test_rope_scaling_goes_past_the_trained_context_on_purpose(tmp_path, kind):
+    settings, (pack,) = _install(tmp_path, "m")
+    _gguf_pack(pack, "qwen4exp", 262144)
+    settings.basalt_config = str(pack)
+
+    def sent():
+        return eng.run_config(settings, pack, 8091)["models"][0]["max-context"]
+
+    settings.basalt_extra_settings = '{"max-context": 400000}'
+    with pytest.raises(BackendError, match="add rope-scaling to the free-text field to go past it"):
+        sent()
+    settings.basalt_extra_settings = json.dumps({"max-context": 400000, "rope-scaling": kind})
+    assert sent() == 400000 and eng.context_note(settings) is None
+    settings.basalt_extra_settings = json.dumps({"rope-scaling": kind})
+    settings.basalt_max_context = 500000
+    assert sent() == 500000 and eng.context_note(settings) is None
+    settings.basalt_extra_settings = settings.basalt_max_context = None
+    eng.model_defaults_path(pack).write_text(
+        json.dumps({"version": 1, "settings": {"max-context": 400000, "rope-scaling": kind}}), encoding="utf-8")
+    assert sent() == 400000 and eng.context_note(settings) is None
+
+
 def test_the_start_notice_and_the_model_pick_say_the_number_that_is_sent(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

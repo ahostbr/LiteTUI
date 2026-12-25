@@ -158,9 +158,12 @@ def trained_context(pack) -> int:
     return pack_trained_context(pack) or ARCH_TRAINED_CONTEXT.get(pack_arch(pack), BASALT_TRAINED_CONTEXT)
 
 
-def within_trained(context, pack):
-    """The context setting is a wish, the model's own maximum is the limit: the smaller of the two."""
-    return min(context, trained_context(pack)) if type(context) is int else context
+def within_trained(context, pack, entry):
+    """The context setting is a wish, the model's own maximum is the limit: the smaller of the two. An
+    `entry` (Basalt keys for the model) with RoPE scaling on goes past it on purpose: sent as written."""
+    if type(context) is not int or entry.get("rope-scaling") in ("linear", "yarn"):
+        return context
+    return min(context, trained_context(pack))
 
 
 def context_note(settings) -> str | None:
@@ -169,12 +172,14 @@ def context_note(settings) -> str | None:
     if pack is None:
         return None
     try:
-        if "max-context" in extra_settings(settings):      # sent as written, or the start refuses it
+        extra = extra_settings(settings)
+        if "max-context" in extra:                         # sent as written, or the start refuses it
             return None
-        wanted = model_defaults(pack, settings).get("max-context", context_for(settings))
+        entry = {**model_defaults(pack, settings), **extra}
+        wanted = entry.get("max-context", context_for(settings))
     except (BackendError, ValueError):                     # the start itself says so and refuses
         return None
-    used = within_trained(wanted, pack)
+    used = within_trained(wanted, pack, entry)
     if used == wanted:
         return None
     return f"Context: {used:,} tokens, the most this model takes ({wanted:,} was asked for)."
@@ -507,7 +512,7 @@ def run_config(settings, pack: Path, port: int) -> dict:
         validate(settings)
     except ValueError as exc:
         raise BackendError(f"{exc}; nothing was started.") from exc
-    context = within_trained(context_for(settings), pack)
+    context = context_for(settings)
     arch = pack_arch(pack)
     model: dict = {"model": str(pack), "alias": model_name(pack), "max-context": context}
     kv = getattr(settings, "basalt_kv", None)
@@ -551,17 +556,17 @@ def run_config(settings, pack: Path, port: int) -> dict:
     # the pack's own settings over LiteTUI's computed ones; the free-text field, the user's last word, over both
     model.update(model_defaults(pack, settings))
     extra = extra_settings(settings)
-    asked, trained = extra.get("max-context"), trained_context(pack)
-    if type(asked) is int and asked > trained:
-        raise BackendError(
-            f"{EXTRA_FIELD}: max-context {asked} is past the model's trained {trained} tokens — "
-            "that needs RoPE scaling, which LiteTUI does not set for Basalt; nothing was started.")
     model.update(extra)
     # null in the pack's file or the free-text field removes a computed setting: an engine for a newer
     # architecture can refuse a flag the others take (Basalt's mistral5 refuses --max-running).
     model = {k: v for k, v in model.items() if v is not None}
-    if "max-context" in model:      # the pack's file may ask for more than the model takes too
-        model["max-context"] = within_trained(model["max-context"], pack)
+    if "max-context" in model:
+        sent = within_trained(model["max-context"], pack, model)
+        if sent != model["max-context"] and "max-context" in extra:    # the user's last word: say so, do not lower
+            raise BackendError(
+                f"{EXTRA_FIELD}: max-context {model['max-context']} is past the model's trained {sent} tokens — "
+                "add rope-scaling to the free-text field to go past it; nothing was started.")
+        model["max-context"] = sent
     return {"version": 2, "models": [model],
             "server": {"host": "127.0.0.1", "port": port, "image-remote-only": True}}
 

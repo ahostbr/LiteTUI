@@ -1333,7 +1333,7 @@ class SettingsBody(Widget):
                         )
                         yield from self._text_row(
                             "basalt_max_context", "Basalt: context length (max-context)",
-                            "Blank is 131,072. Up to 262,144. A longer context takes VRAM from "
+                            "Blank is 131,072. A model with a smaller limit uses its own limit. A longer context takes VRAM from "
                             "the expert cache, not system RAM. Applies on the next /engine start.",
                             placeholder="blank, or tokens such as 150000",
                         )
