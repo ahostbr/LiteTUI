@@ -21,18 +21,19 @@ from litetui.plugins import core_tools
 TOOL = "mcp__fake__slow"
 
 
-def waves(*calls, hints=None, writes=False):
+def waves(*calls, hints=None):
     return parallel_tools.overlap_waves(
-        list(calls), lambda n, a: parallel_tools.describe(n, a, writes=writes and n == "powershell",
-                                                          hints=(hints or {}).get(n)))
+        list(calls), lambda n, a: parallel_tools.describe(n, a, hints=(hints or {}).get(n)))
 
 
 def browser(sid, **extra):
     return ("mcp__litesuite-tools__browser", {"action": "click", "session_id": sid, **extra})
 
 
-SHELL = ("powershell", {"command": "a"})
-SHELL2 = ("powershell", {"command": "b"})
+SHELL = ("powershell", {"command": "Get-ChildItem"})
+SHELL2 = ("powershell", {"command": "git status"})
+WRITER = ("powershell", {"command": "git add ."})
+WRITER2 = ("powershell", {"command": "git commit -m x"})
 
 
 def test_ryans_round_of_browser_tool_search_and_powershell_is_one_run():
@@ -49,13 +50,40 @@ def test_writes_and_tools_that_wait_for_a_person_run_alone():
     for alone in (("write", {"path": "a"}), ("edit", {"path": "a"}), ("ask_user_question", {}),
                   ("self_compact", {}), ("subagent", {"prompt": "p"}), ("unknown_tool", {})):
         assert waves(browser("a"), alone, browser("b")) == [[0], [1], [2]], alone
-    assert waves(SHELL, SHELL2, writes=True) == [[0], [1]]
     assert waves(browser("a", path="shot.png"), ("read", {"path": "shot.png"})) == [[0], [1]]
+
+
+def test_only_read_only_shells_share_a_run():
+    assert waves(SHELL, SHELL2) == [[0, 1]]
+    assert waves(WRITER, WRITER2) == waves(WRITER, SHELL) == waves(SHELL, WRITER) == [[0], [1]]
+    assert waves(browser("a"), WRITER, ("web_fetch", {"url": "u"})) == [[0, 1, 2]]
+    assert waves(("read", {"path": "a"}), WRITER) == [[0], [1]]
+    assert waves(WRITER, ("pccontrol", {"action": "click"})) == [[0], [1]]
+
+
+@pytest.mark.parametrize("command", [
+    "Get-ChildItem -Recurse | Select-String -Pattern foo", "git -C C:/x log --oneline -5", "git diff; git status",
+    "git ls-files 2>$null | rg foo", "Test-Path a && Get-Content a", "nvidia-smi --query-gpu=name --format=csv",
+    "nvidia-smi", "nvidia-smi -L", "rg -n 'a;b' src", "cd sub; git grep -n x",
+])
+def test_recognised_reads(command):
+    assert parallel_tools.shell_read_only(command, "powershell"), command
+
+
+@pytest.mark.parametrize("command", [
+    "git add .", "git commit -m x", "git status; git add .", "ls | Remove-Item", "cat a > b", "echo hi",
+    "python x.py", "Set-Content a b", "Get-Content $(rm a)", "rg a#;Remove-Item x", "git log --output=f",
+    "git grep -Ovim x", "git -c core.pager=x log", "rg --pre=x a", "tail -f log", "Get-Content log -Wait",
+    "Get-Credential", "nvidia-smi -pl 300", "nvidia-smi -l 1", "sort -o a b", "git status & del a",
+    "git status\nrm a", "ls; & ./x.ps1", "Get-Content a | ForEach-Object Delete", "",
+])
+def test_everything_else_runs_in_order(command):
+    assert not parallel_tools.shell_read_only(command, "bash"), command
 
 
 def test_a_local_read_waits_for_whatever_may_have_written():
     read = ("read", {"path": "log"})
-    assert waves(SHELL, read) == [[0], [1]]
+    assert waves(WRITER, read) == [[0], [1]]
     assert waves(browser("a"), ("grep", {"pattern": "x"})) == [[0], [1]]
     assert waves(("web_fetch", {"url": "u"}), read, SHELL, SHELL2) == [[0, 1, 2, 3]]
 
@@ -68,7 +96,7 @@ def test_mcp_hints_decide_where_a_server_gives_them():
 
 
 def test_identical_calls_and_unusable_args_do_not_overlap():
-    assert waves(SHELL, SHELL) == [[0], [1]]
+    assert waves(SHELL, SHELL) == [[0], [1]]                            # the loop breaker sees the first
     assert waves(("powershell", None), SHELL) == [[0], [1]]
 
 
@@ -180,6 +208,50 @@ def test_a_promoted_shell_hands_the_cancel_slot_back_to_the_one_beside_it():
     tasks.publish_process(slot_b, b, fg)
     tasks.promote_process(slot_b, tasks.new_task("powershell", {}, "c"), fg)
     assert fg["proc"] is a and not fg["beside"]
+
+
+def spy_shells(app, monkeypatch, pause):
+    """Record each real shell call's span; `pause(command)` seconds pass before it runs."""
+    real, lock = app._dispatch_for, threading.Lock()
+
+    def dispatch(name):
+        fn = real(name)
+        if name != "powershell":
+            return fn
+
+        def timed(args):
+            t0 = time.monotonic()
+            time.sleep(pause(args["command"]))
+            try:
+                return fn(args)
+            finally:
+                with lock:
+                    app.spans.append((args["command"], t0, time.monotonic()))
+        return timed
+    app._dispatch_for = dispatch
+
+
+def shells(*commands):
+    return [call(i, "powershell", {"command": c}) for i, c in enumerate(commands)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(core_tools.powershell_exe() is None, reason="no PowerShell on PATH")
+async def test_a_shell_that_writes_is_done_before_the_next_one_reads(app, monkeypatch, tmp_path):
+    target = tmp_path / "made.txt"
+    spy_shells(app, monkeypatch, lambda c: SLOW_S * 2 if c.startswith("Set-Content") else 0)
+    results, _ = await run_round(app, monkeypatch, shells(
+        f"Set-Content -Path '{target}' -Value seen-it", f"Get-Content -Path '{target}'"))
+    assert "seen-it" in results[1]["content"], results
+    assert not overlapped(app.spans)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(core_tools.powershell_exe() is None, reason="no PowerShell on PATH")
+async def test_two_read_only_shells_overlap(app, monkeypatch):
+    spy_shells(app, monkeypatch, lambda c: SLOW_S)
+    await run_round(app, monkeypatch, shells("Get-Location", "Get-ChildItem -Name"))
+    assert len(app.spans) == 2 and overlapped(app.spans)
 
 
 def test_the_prompt_says_independent_calls_belong_in_one_response():

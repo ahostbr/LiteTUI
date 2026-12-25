@@ -4017,15 +4017,10 @@ class LiteTUI(App):
             except Exception:  # noqa: BLE001 - unreadable arguments run alone; the loop reports them
                 args = None
             parsed.append((i, slot["name"], args if isinstance(args, dict) else None))
-        file_writes = {tool_policy.WORKSPACE_WRITE, tool_policy.EXTERNAL_WRITE,
-                       tool_policy.DESTRUCTIVE_IRREVERSIBLE}
 
         def describe(name, args):
-            if name.startswith("mcp__"):
-                return parallel_tools.describe(name, args, hints=self.mcp.hints(name))
-            policy = self.plugins.policy_for(name)
-            writes = policy is None or bool(set(policy.classify(args, paths.ROOT)) & file_writes)
-            return parallel_tools.describe(name, args, writes=writes)
+            hints = self.mcp.hints(name) if name.startswith("mcp__") else None
+            return parallel_tools.describe(name, args, hints=hints)
 
         waves = parallel_tools.overlap_waves([(name, args) for _, name, args in parsed], describe)
         return {parsed[wave[0]][0]: [parsed[k] for k in wave] for wave in waves if len(wave) > 1}
