@@ -604,15 +604,16 @@ class HTTPMCPServer:
         return msg
 
     def _request(self, method: str, params: dict | None = None, timeout: float = CALL_TIMEOUT) -> dict:
-        # The lock serializes requests per server — the same bound the stdio
-        # transport gets from call() holding self._lock.
+        # The lock guards only the id: every request is its own POST with its own reply, so calls
+        # to one server may overlap (which of them may is parallel_tools' decision). The stdio
+        # transport shares one pipe and stays serial.
         with self._lock:
             self._id += 1
             rid = self._id
-            msg = self._post(
-                {"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}},
-                timeout,
-            )
+        msg = self._post(
+            {"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}},
+            timeout,
+        )
         if "error" in msg:
             err = msg["error"]
             raise MCPError(f"{err.get('code')}: {err.get('message')}")
@@ -1328,6 +1329,14 @@ stdio or HTTP by entry shape — and exposes specs + a dispatch map."""
                     }
                 )
         return specs
+
+    def hints(self, name: str) -> dict:
+        """The MCP annotations the server gave for `mcp__<server>__<tool>`, {} when it gave none."""
+        for sname, tools in self._inventories().items():
+            for t in tools:
+                if name == f"mcp__{sname}__{t.get('name')}":
+                    return t.get("annotations") or {}
+        return {}
 
     def dispatch_for(self, name: str):
         # Looking up policy/dispatch must never start a server. The returned

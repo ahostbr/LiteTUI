@@ -208,7 +208,7 @@ FIELD_DESCRIPTIONS = {
     "tools_enabled": "Permit tools in this conversation; off leaves the agent in plain chat.",
     "tool_iterations": "Maximum tool-use rounds in a turn before the agent is stopped.",
     "tool_auto_background_s": "Seconds before an eligible running shell call moves to background; zero disables it.",
-    "parallel_tool_calls": "Trial: ask the model to send independent steps as separate calls, and start all but the last shell call of a round in the background so they run at the same time.",
+    "parallel_tool_calls": "Independent tool calls already run at the same time. On: also start all but the last shell call of a round as a background task, whose output arrives later.",
     "auto_continue_after_thinking": "When the model stops after thinking with no answer and no tool call, send a short continue (at most twice in a row).",
     "enter_interrupts": "Make Enter interrupt a running reply instead of queuing your message.",
     "tool_policy_profile": "Host-enforced tool permissions for typed turns, inbox work, and scheduled jobs.",

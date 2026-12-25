@@ -1,11 +1,19 @@
-"""T1455: a round's shell calls run at the same time, through the existing background tasks.
+"""A round's independent tool calls run at the same time, and T1455's background plan.
+
+SIDE BY SIDE (Ryan 2026-12-25: "the mcp tools arent running in parallel it seems"), for everybody,
+no setting: `overlap_waves` cuts a round into runs of calls that do not depend on each other. The
+calls of one run are started one by one, each only after the one before it has passed the
+authorization door (`Launch`), so approvals and hooks are asked in call order; only the execution
+overlaps. Results are still recorded and handed to the model in call order. Unknown tools run alone.
+
+The older half, below, is T1455's:
 
 Ryan 2026-12-01: "test this with a flag on and off . get the results and decide if its perm",
 then, after the read-only batching measured 0 batches (T1455-C): "just make them run in parallel
 even if they spawn as a seprate proccess ... i want it to work not excuses", and "we already have
 teh system to background them and report results to the agents inbox ... reuse that".
 
-So there is no concurrency code here. Behind `settings.parallel_tool_calls` (default off),
+`background_plan` has no concurrency code. Behind `settings.parallel_tool_calls` (default off),
 `background_plan` only DECIDES which calls of a round get `background=true`; `_execute_tool`
 then takes the existing T499 path for them (`_start_background`: own process in the shell's Job
 Object, a task row, `/tasks kill`, the result delivered later as an [inbox from task] wake).
@@ -24,7 +32,142 @@ What stays out, and why:
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import json
 from collections.abc import Callable, Mapping, Sequence
+from typing import NamedTuple
+
+#: The one sentence the model needs when PROMPT_NOTE (the background trial) is not in the prompt.
+OVERLAP_NOTE = (
+    "Tool calls sent in one response run at the same time where they can: put independent calls "
+    "together in one response, and put a call that needs another's result in a later one."
+)
+
+
+class Call(NamedTuple):
+    """What one call may do, as far as overlapping it goes.
+
+    `key`: two calls with the same non-empty key never overlap; "" conflicts with nothing; None
+    means the call runs alone. `unsure`: it may change something a later local read could see.
+    `reads`: it reads local files, so it waits for every unsure call before it.
+    """
+
+    key: str | None
+    unsure: bool = False
+    reads: bool = False
+
+
+ALONE = Call(None)
+_SHELLS = frozenset({"bash", "powershell"})
+_FILE_READS = frozenset({"read", "grep", "view_image"})
+_HOST_OWN_LANE = frozenset({"tool_search", "chrome", "pccontrol", "harness"})
+#: The fleet server sends no MCP annotations (measured 2026-12-25: 0 of 43 tools), so its plain
+#: readers are named here.
+_MCP_READS = frozenset({"mcp__litesuite-tools__web_search", "mcp__litesuite-tools__web_fetch"})
+_MCP_TARGETS = ("session_id", "tab_id", "pane_id", "pane", "leaf_id")
+_MCP_PATHS = ("path", "file_path", "save_path", "output_path")
+
+
+def describe(name: str, args: Mapping, *, writes: bool = True, hints: Mapping | None = None) -> Call:
+    """`writes`: the host policy's verdict that this call writes or destroys (True when unsure).
+    `hints`: the MCP server's annotations for the tool."""
+    if name.startswith("mcp__"):
+        hints = hints or {}
+        if name == "mcp__litesuite-tools__read_doc":
+            return Call("files", reads=True)
+        if hints.get("readOnlyHint") is True or name in _MCP_READS:
+            return Call("")
+        if hints.get("destructiveHint") is True or any(args.get(k) for k in _MCP_PATHS):
+            return ALONE  # says it is destructive, or names a file a later call could read
+        server = name.split("__")[1]
+        for k in _MCP_TARGETS:
+            if args.get(k):
+                return Call(f"{server}:{args[k]}", unsure=True)
+        return Call(name, unsure=True)  # no target named: one at a time per tool
+    if name in _SHELLS:
+        return ALONE if writes else Call("", unsure=True)
+    if name in _FILE_READS:
+        return Call("files", reads=True)
+    if name == "web_fetch":
+        return Call("")
+    if name in _HOST_OWN_LANE:
+        return Call(name, unsure=name != "tool_search")
+    return ALONE
+
+
+def overlap_waves(calls: Sequence[tuple[str, object]],
+                  describe_call: Callable[[str, Mapping], Call]) -> list[list[int]]:
+    """Positions of `calls`, cut into consecutive runs whose members may overlap."""
+    waves: list[list[int]] = []
+    keys: set[str] = set()
+    seen: set[str] = set()
+    unsure = alone = False
+    for k, (name, args) in enumerate(calls):
+        call, same = ALONE, ""
+        if isinstance(args, Mapping):
+            try:
+                call = describe_call(name, args)
+                same = name + json.dumps(args, sort_keys=True, default=str)
+            except Exception:  # noqa: BLE001 - unsure runs alone, as before
+                call = ALONE
+        # An identical call waits, so the loop breaker sees the earlier result first.
+        if (not waves or alone or call.key is None or same in seen or (call.key and call.key in keys)
+                or (call.reads and unsure)):
+            waves.append([k])
+            keys, seen, unsure = set(), set(), False
+        else:
+            waves[-1].append(k)
+        alone = call.key is None
+        if call.key:
+            keys.add(call.key)
+        seen.add(same)
+        unsure = unsure or call.unsure
+    return waves
+
+
+class Launch:
+    """One call of a run: `launched` is set when it passes the door; `previous` is the call before."""
+
+    def __init__(self, previous: asyncio.Task | None) -> None:
+        self.launched = asyncio.Event()
+        self.previous = previous
+
+
+_LAUNCH: contextvars.ContextVar = contextvars.ContextVar("litetui_launch", default=None)
+
+
+def launched() -> None:
+    """The door says: authorized, about to execute. The next call of the run may start."""
+    if (launch := _LAUNCH.get()) is not None:
+        launch.launched.set()
+
+
+async def in_call_order() -> None:
+    """Wait for the call before this one, so the loop breaker's history stays in call order."""
+    launch = _LAUNCH.get()
+    if launch is not None and launch.previous is not None:
+        await asyncio.wait({launch.previous})
+
+
+async def start(aw, previous: asyncio.Task | None) -> asyncio.Task:
+    """Start one call of a run and return once it has passed the door or ended."""
+    launch = Launch(previous)
+
+    async def run():
+        _LAUNCH.set(launch)
+        return await aw
+
+    task = asyncio.create_task(run())
+    gate = asyncio.ensure_future(launch.launched.wait())
+    try:
+        await asyncio.wait({task, gate}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+    finally:
+        gate.cancel()
+    return task
 
 #: Never moved to the background by the plan, even where the schema would allow it.
 NEVER_BACKGROUND = frozenset({"subagent", "small_task", "ask_user_question"})
