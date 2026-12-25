@@ -1001,6 +1001,12 @@ def load(root: Path | None = None) -> Settings:
         raw = os.environ.get(env_key)
         if raw is not None and raw != "":
             setattr(s, name, _coerce(name, raw, getattr(s, name)))
+    # A Basalt folder LiteTUI manages is found by itself: a saved path into it means "automatic",
+    # so the control shows empty rather than a value nothing reads.
+    if s.basalt_root and not os.environ.get("LITETUI_BASALT_ROOT"):
+        from litetui.basalt_installs import managed
+        if managed(s.basalt_root):
+            s.basalt_root = ""
     s.tool_policy_profile = _selectable_profile(s.tool_policy_profile)
     if s.error_message_style not in ("plain", "detail"):
         s.error_message_style = "plain"

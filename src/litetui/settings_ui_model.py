@@ -168,8 +168,8 @@ FIELD_DESCRIPTIONS = {
     "xolotl_config": "Prepared model (strata-<model>.json in the checkout) served at the next Xolotl engine start.",
     "xolotl_max_context": "Context tokens (--ctx) requested at Xolotl startup; blank keeps the config's value.",
     "basalt_host": "Address of a Basalt server started separately; blank uses port 8091 on this PC.",
-    "basalt_root": "The Basalt install (bin, serve, .venv and a packs folder); blank uses ~/.litesuite/llm/basalt.",
-    "basalt_config": "The .basalt pack served at the next Basalt engine start; blank uses the one pack the install holds.",
+    "basalt_root": "Leave empty: LiteTUI finds it. Only for a Basalt you built yourself and keep somewhere else.",
+    "basalt_config": "The .basalt pack served at the next Basalt engine start; /model picks it. Blank uses the one there is.",
     "basalt_packs_dir": "A second folder of .basalt packs, such as one on another drive; /model lists its packs with the install's own.",
     "basalt_max_context": "Context tokens Basalt is started with; blank is 131,072. A model with a smaller limit uses its own limit.",
     "basalt_kv": "How the KV cache is stored: fp16, int8, q4_0 or k8v4. Blank is int8 above 8,192 tokens of context (always int8 for Inkling 2, which also takes fp8).",
@@ -430,13 +430,18 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
     _section(
         "basalt", "Basalt", "basalt-engine", "Engine",
         "Qwen3.8-Flash-Next on an RTX 50 card plus system RAM (github.com/jesdga95/basalt).",
-        ("basalt_host", "basalt_root", "basalt_config", "basalt_packs_dir", "basalt_max_context"), scope="device", keywords=("Flash-Next", "engine", "RTX 50", "Blackwell", "context", "pack"),
+        ("basalt_host", "basalt_config", "basalt_packs_dir", "basalt_max_context"), scope="device", keywords=("Flash-Next", "engine", "RTX 50", "Blackwell", "context", "pack"),
     ),
     _section(
         "basalt", "Basalt", "basalt-load", "Load options",
         "What a Basalt start is given. Blank leaves Basalt's own default; everything applies on the next engine start.",
         ("basalt_speed", "basalt_kv", "basalt_vram_reserve_mib", "basalt_vram_elastic", "basalt_expert_cache", "basalt_max_running", "basalt_conversation_cache_mib", "basalt_spec", "basalt_vision", "basalt_extra_settings"),
         scope="device", keywords=("speed", "turbo", "mild", "normal", "fast", "kv", "vram", "reserve", "expert cache", "conversation cache", "draft", "spec", "vision", "extra"),
+    ),
+    _section(
+        "basalt", "Basalt", "basalt-advanced", "Advanced",
+        "For people who build Basalt themselves. Everyone else leaves it empty.",
+        ("basalt_root",), scope="device", keywords=("build", "install folder", "own build"),
     ),
     _section(
         "voice", "Voice", "voice-speak", "Speak / TTS out",
