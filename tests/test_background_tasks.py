@@ -127,3 +127,26 @@ def test_only_a_schema_that_declares_background_is_backgroundable():
                  "pccontrol", "studio", "web_fetch", "skill", "view_image", "listen", "harness"):
         assert not tasks_mod.backgroundable(tool), tool
     assert not tasks_mod.backgroundable("no-such-tool")
+
+
+def test_a_saved_old_default_of_30_becomes_5_once(tmp_path):
+    from litetui import convo_settings, settings
+
+    path = settings.settings_path(tmp_path)
+    path.write_text(json.dumps({"tool_auto_background_s": 30}), encoding="utf-8")
+    s = settings.load(tmp_path)
+    assert s.tool_auto_background_s == 5
+    assert json.loads(path.read_text(encoding="utf-8"))["tool_auto_background_s"] == 5
+    s.tool_auto_background_s = 30                      # chosen afterwards: it stays
+    settings.save(s, tmp_path)
+    assert settings.load(tmp_path).tool_auto_background_s == 30
+    path.write_text(json.dumps({"tool_auto_background_s": 0}), encoding="utf-8")
+    assert settings.load(tmp_path).tool_auto_background_s == 0
+
+    convo = convo_settings.path_for(tmp_path / "c")
+    convo.parent.mkdir()
+    convo.write_text(json.dumps({"execution": {"tool_auto_background_s": 30}}), encoding="utf-8")
+    assert convo_settings.load(convo.parent).execution["tool_auto_background_s"] == 5
+    convo.write_text(json.dumps({"execution": {"tool_auto_background_s": 30}, settings.AUTO_BG_MARK: True}),
+                     encoding="utf-8")
+    assert convo_settings.load(convo.parent).execution["tool_auto_background_s"] == 30
