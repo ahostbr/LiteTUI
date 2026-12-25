@@ -19,6 +19,7 @@ fails if this file's top released heading disagrees with it.
 ## [Unreleased]
 
 ### Added
+- **LiteTUI installs and finds Basalt itself.** With no path set, the newest Basalt install that can run the chosen model is used. When none can, LiteTUI says what it would download and how big, and installs it after a yes (also `/engine install` or `/engine update`): the signed release from GitHub, its Python packages, and NVIDIA's cuBLAS. No Python or CUDA toolkit is needed first. `/model` lists every model once, from every install and from the `basalt-models` folder. The install-folder setting moved to Basalt > Advanced and is only for your own build.
 - **A speed switch for Basalt models** (Settings > Basalt > speed: normal, mild, turbo). A pack offers its speeds in its own `.launch.json` (`{"speed": "turbo", "speeds": {"normal": {}, "turbo": {"route-prior": 0.03}}}`); blank uses the default named there, and a pack without speeds is not touched. `/engine start` says which speed it uses.
 
 ### Changed

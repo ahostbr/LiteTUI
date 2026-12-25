@@ -524,7 +524,8 @@ def spawn_server(settings, *, healthy, spawn, notice, label: str, plan, refuse, 
     try:
         argv, root, cfg, host = plan(settings)
     except BackendError as exc:
-        _refuse(str(exc), log)
+        _log_event(f"REFUSED: {exc}", log)
+        raise                                # its own class: Basalt's says what an install would fix
     reason = refuse(settings, cfg, host, healthy=healthy)
     if reason:
         _refuse(reason, log)

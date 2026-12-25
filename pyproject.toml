@@ -42,6 +42,8 @@ dependencies = [
     # The optional "edge" engine's edge-tts + playsound are NOT pinned here:
     # they are a cloud opt-in the Voice tab installs on demand.
     "pyttsx3>=2.9",
+    # Makes a downloaded Basalt's .venv (basalt_installer), fetching a Python when the PC has none.
+    "uv>=0.9",
 ]
 
 [project.scripts]
