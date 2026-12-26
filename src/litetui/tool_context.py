@@ -38,11 +38,12 @@ answer that stops you looking.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 import uuid
 
-from litetui import tasks
+from litetui import sanitize, tasks
 
 OFF = "off"
 MASK = "llm-tool-mask"
@@ -60,9 +61,12 @@ TOOL_RESULT_CAP = 50_000
 
 def cap_tool_result(raw: str, convo_dir: Path | None, data_root: Path,
                     tool_name: str = "tool") -> str:
-    """Bound model-visible output in every mode; preserve the full raw on disk."""
+    """Bound model-visible output in every mode; preserve the raw on disk, up to tasks.SAVED_CAP.
+
+    What is saved is cleaned as the shown text is: a key masked on screen must not stand in the file."""
     if len(raw) <= TOOL_RESULT_CAP:
         return raw
+    raw = sanitize.clean(tasks.bound_output(raw))
     if convo_dir is not None:
         path = convo_dir / "tool-raw" / f"tool-{uuid.uuid4().hex}.txt"
     else:
@@ -75,6 +79,14 @@ def cap_tool_result(raw: str, convo_dir: Path | None, data_root: Path,
         return (f"[{tool_name} output capped — {len(raw)} chars, {_line_count(raw)} lines. "
                 f"full output could not be saved ({type(exc).__name__}); excerpt only]\n"
                 f"{tasks.excerpt(raw)}")
+
+
+async def admit_tool_result(raw: str, convo_dir: Path | None, data_root: Path, tool_name: str = "tool") -> str:
+    """A fresh tool result, cleaned and bounded. A large one is cleaned and saved off the UI thread."""
+    if len(raw) <= TOOL_RESULT_CAP:
+        return sanitize.clean(raw)
+    return await asyncio.to_thread(cap_tool_result, raw, convo_dir, data_root, tool_name)
+
 
 #: Tools whose output must never be masked or summarised, whatever its size.
 #: `view_image` returns image content, not prose — there is nothing to
@@ -152,7 +164,7 @@ def render_cap(tool_name: str, raw: str, pointer: str) -> str:
     """The bounded result, with the same provenance wording as a mask."""
     return (
         f"[{tool_name} output capped — {len(raw)} chars, {_line_count(raw)} lines. "
-        f"Full output: {pointer}]\n{tasks.excerpt(raw)}"
+        f"{tasks.saved_label(raw).capitalize()}: {pointer}]\n{tasks.excerpt(raw)}"
     )
 
 

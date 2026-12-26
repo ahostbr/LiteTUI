@@ -43,7 +43,7 @@ import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
-from litetui import harness, runtime_log, ttyguard
+from litetui import harness, runtime_log, tasks, ttyguard
 from pathlib import Path
 
 MCP_LOG_NAME = "mcp.log"
@@ -65,7 +65,6 @@ _KILL_WAIT = 5.0
 _KILL_TOTAL = _TERMINATE_WAIT + _KILL_WAIT
 #: Bounded join for the reader on stop() so a wedged reader cannot hang teardown.
 _READER_JOIN = 2.0
-MAX_RESULT_CHARS = 50_000
 PROTOCOL_VERSION = "2025-06-18"
 
 #: Config files scanned at the repo root, in precedence order. `mcp.json`
@@ -671,7 +670,7 @@ def _flatten_content(result: dict) -> str:
         return str(result)
     blocks = result.get("content")
     if blocks is None:
-        return json.dumps(result, ensure_ascii=False, indent=2)[:MAX_RESULT_CHARS]
+        return tasks.bound_output(json.dumps(result, ensure_ascii=False, indent=2))
     parts: list[str] = []
     for b in blocks if isinstance(blocks, list) else [blocks]:
         if not isinstance(b, dict):
@@ -690,9 +689,9 @@ def _flatten_content(result: dict) -> str:
     text = "\n".join(p for p in parts if p)
     if result.get("isError"):
         text = f"[tool reported an error]\n{text}"
-    if len(text) > MAX_RESULT_CHARS:
-        text = text[:MAX_RESULT_CHARS] + "\n[truncated]"
-    return text or "(empty result)"
+    # Whole: tool_context shows the model the start and the end and saves all of it. A cut here lost the end
+    # for good while the saved file was still called the full output (32 of 32 capped results, 2026-12).
+    return tasks.bound_output(text) or "(empty result)"
 
 
 def config_files(root: Path) -> list[Path]:

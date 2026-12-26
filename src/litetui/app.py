@@ -4117,6 +4117,8 @@ class LiteTUI(App):
             result, ok = str(await aw), True
         except Exception as e:
             result, ok = f"[error] {type(e).__name__}: {e}", False
+        # The same cleaning a foreground result gets: this text goes to a log and, as mail, to the model.
+        result = await asyncio.to_thread(sanitize.clean, tasks_mod.bound_output(result))
         text = tasks_mod.finish(task, result, ok, paths.data_root())
         self._save_background()
         runtime_log.record(
@@ -10899,7 +10901,7 @@ class LiteTUI(App):
                 # and the escape bytes are what shred the terminal and burn
                 # context on noise the model cannot use. Then re-assert the
                 # terminal modes a child may have changed (sanitize.py: why).
-                result = sanitize.strip_escapes(result)
+                whole = result
                 # T219. The same argument the block above makes about escape
                 # bytes applies to SECRETS, and this is the point that already
                 # sees every tool result: on 2026-09-03 an env listing through
@@ -10909,8 +10911,11 @@ class LiteTUI(App):
                 # the text it actually is. Before the display AND before the
                 # model — the same string serves both, and a secret on screen is
                 # a secret in the screenshot.
-                result = sanitize.redact_secrets(result)
-                if not self._stop_requested and (not ok or result.startswith((
+                #
+                # A result over the hard cap is bounded HERE, for the bubble too: 20 MB in one widget freezes it.
+                result = await tool_context.admit_tool_result(result, self.convo_dir, paths.data_root(), name)
+                oversized = len(whole) > tool_context.TOOL_RESULT_CAP
+                if not self._stop_requested and (not ok or (whole if oversized else result).startswith((
                     "[error]", "[denied]", "[hook denied]", "[policy denied]",
                     "[policy denied by user]", "[refused]", "[tool reported an error]",
                     "[loop-break]",
@@ -10930,7 +10935,7 @@ class LiteTUI(App):
                         # What the MODEL sees from here on; the bubble above
                         # showed the raw. Verbatim unless tool_context_mode
                         # says otherwise (settings).
-                        "content": await self._contextualise_tool_result(
+                        "content": result if oversized else await self._contextualise_tool_result(
                             name, result
                         ),
                     }
@@ -11325,8 +11330,11 @@ class LiteTUI(App):
                     out.append(f"[Assistant tool calls]: {name}({args_raw})")
             elif role == "tool":
                 if len(content) > result_cap:
-                    content = (content[:result_cap]
-                               + f" ...[tool result truncated, {len(content) - result_cap:,} chars]")
+                    # The end stays too: exit codes, error lines and test totals stand there.
+                    end = result_cap // 4
+                    content = (content[:result_cap - end]
+                               + f" ...[tool result truncated, {len(content) - result_cap:,} chars]... "
+                               + content[-end:])
                 out.append(f"[Tool result]: {content}")
         return "\n".join(out)
 
@@ -12341,7 +12349,8 @@ class LiteTUI(App):
                         "role": "tool",
                         "tool_call_id": slot["id"] or f"call_{i}",
                         "name": fname,
-                        "content": tool_context.cap_tool_result(str(result), self.convo_dir, paths.data_root(), fname),
+                        "content": await tool_context.admit_tool_result(
+                            str(result), self.convo_dir, paths.data_root(), fname),
                     })
                 timing["tools_s"] = time.perf_counter() - tools_started
                 card.record_round(timing)

@@ -510,10 +510,8 @@ class AppServerTransport:
                         output, success = await self.app._execute_tool(
                             name, params.get("arguments", {})
                         )
-                output = tool_context.cap_tool_result(
-                    sanitize.redact_secrets(sanitize.strip_escapes(str(output))),
-                    getattr(self.app, "convo_dir", None), paths.data_root(), name,
-                )
+                output = await tool_context.admit_tool_result(
+                    str(output), getattr(self.app, "convo_dir", None), paths.data_root(), name)
                 if not getattr(self.app, "_rpc", False):
                     sanitize.reset_terminal_modes()
             else:
