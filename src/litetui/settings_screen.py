@@ -1620,6 +1620,12 @@ class SettingsBody(Widget):
                             "transcript). OFF: that round ends the turn.",
                         )
                         yield from self._switch_row(
+                            "retry_repeating_reply", "Retry a reply that repeats itself",
+                            "ON: when a local model gets stuck writing the same text over and "
+                            "over, the reply is stopped and dropped and the model is asked once "
+                            "more (said in the transcript). OFF: it runs to the output limit.",
+                        )
+                        yield from self._switch_row(
                             "enter_interrupts", "Enter interrupts mid-turn",
                             "OFF: Enter queues a mid-turn message; ctrl+shift+enter "
                             "interrupts. ON: the two swap — Enter interrupts, the chord "

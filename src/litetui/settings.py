@@ -546,6 +546,9 @@ class Settings:
     #: round that ends after thinking with no answer and no tool call is sent a short continue (at most twice in
     #: a row, said in the transcript). Off: such a round ends the turn, as before.
     auto_continue_after_thinking: bool = True
+    #: A local model that writes the same text over and over is stopped, the reply dropped and the model asked
+    #: once more, instead of running to the output limit (repeat_guard.py). A second loop in a row runs on.
+    retry_repeating_reply: bool = True
     #: T1049-B: seconds a locked seat waits for its SPAWNING agent to answer an
     #: [APPROVAL] inbox message before the turn stops and is logged (Marquee
     #: f4d49382: 600 s, no answer = deny). Read by approval_relay.timeout_s.
