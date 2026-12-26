@@ -1776,6 +1776,12 @@ class SettingsBody(Widget):
                             "0 (the default) keeps the message-count floor.",
                         )
                         yield self._section_header("compact-summary")
+                        yield from self._switch_row(
+                            "compact_keep_first_order", "Keep the first order word for word",
+                            "ON: your first message stays above every summary exactly as you wrote "
+                            "it, with its date and a line that newer orders beat it. OFF: only the "
+                            "model's retelling is left after a compaction.",
+                        )
                         yield from self._text_row(
                             "compact_max_tokens", "Compact max tokens",
                             "Budget for the summary itself. This was hardcoded at 2048 and is "
