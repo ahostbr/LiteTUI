@@ -342,13 +342,37 @@ def start_text(task: Task, root: Path | str, promoted_after: float | None = None
     )
 
 
+#: The most characters of one tool result that are kept and written to disk.
+SAVED_CAP = 20_000_000
+_CUT_MARK = f"characters cut here: only the first and last {SAVED_CAP // 2:,} were kept ...]"
+
+
+def bound_output(text: str) -> str:
+    """`text`, or its first and last SAVED_CAP/2 characters with the cut named where it is. Cut at a line end
+    when one is near, so no name=value line is split from its name before the masking sees it."""
+    if len(text) <= SAVED_CAP:
+        return text
+    half, near = SAVED_CAP // 2, 10_000
+    head = text.rfind("\n", half - near, half)
+    tail = text.find("\n", len(text) - half, len(text) - half + near)
+    head = half if head == -1 else head
+    tail = len(text) - half if tail == -1 else tail + 1
+    return f"{text[:head]}\n[... {tail - head:,} {_CUT_MARK}\n{text[tail:]}"
+
+
+def saved_label(text: str) -> str:
+    """What the file holding `text` may be called: "full output" only when nothing was cut from it."""
+    return f"output with its middle cut (over {SAVED_CAP:,} chars)" if _CUT_MARK in text else "full output"
+
+
 def excerpt(text: str) -> str:
     """Head + tail of a long result, with the cut named. Short text passes whole."""
     text = text or ""
     if len(text) <= HEAD_CHARS + TAIL_CHARS + 40:
         return text
     cut = len(text) - HEAD_CHARS - TAIL_CHARS
-    return f"{text[:HEAD_CHARS]}\n[... {cut} chars cut — the log has all of it ...]\n{text[-TAIL_CHARS:]}"
+    where = "the log has its start and end" if _CUT_MARK in text else "the log has all of it"
+    return f"{text[:HEAD_CHARS]}\n[... {cut} chars cut — {where} ...]\n{text[-TAIL_CHARS:]}"
 
 
 def finish(task: Task, result: str, ok: bool, root: Path | str) -> str:
@@ -370,7 +394,7 @@ def finish(task: Task, result: str, ok: bool, root: Path | str) -> str:
         task.log = p.as_posix()
     except OSError:
         task.log = ""
-    where = f"full output: {task.log}" if task.log else "the log could not be written"
+    where = f"{saved_label(result or '')}: {task.log}" if task.log else "the log could not be written"
     body = excerpt(result)
     return (
         f"[task {task.id} {task.state} · {task.tool} · {task.label} · "

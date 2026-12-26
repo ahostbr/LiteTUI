@@ -35,16 +35,6 @@ WEB_FETCH_TIMEOUT_S = 20
 BASH_DEFAULT_TIMEOUT_S = 120
 
 
-def _truncate_tail(text: str, max_lines: int = TOOL_MAX_LINES, max_bytes: int = TOOL_MAX_BYTES) -> str:
-    lines = text.split("\n")
-    if len(lines) > max_lines:
-        text = "\n".join(lines[-max_lines:])
-    b = text.encode("utf-8", errors="replace")
-    if len(b) > max_bytes:
-        text = b[-max_bytes:].decode("utf-8", errors="replace")
-    return text
-
-
 def _truncate_head(text: str, max_lines: int = TOOL_MAX_LINES,
                    max_bytes: int = TOOL_MAX_BYTES) -> tuple[str, bool, str | None]:
     """Head-truncate, reporting WHICH cap fired ("lines"/"bytes"/None).
@@ -81,7 +71,7 @@ def _bash_timeout_result(proc: subprocess.Popen, timeout: int) -> str:
         out, err = proc.communicate(timeout=10)
     except Exception:
         out, err = "", ""
-    partial = _truncate_tail((out or "") + (err or ""))
+    partial = tasks_mod.bound_output((out or "") + (err or ""))
     head = f"[timed out after {timeout}s]"
     if not killed:
         # The model reads this. Telling it the command was stopped when the
@@ -96,7 +86,7 @@ def _bash_timeout_result(proc: subprocess.Popen, timeout: int) -> str:
 
 def _bash_cancelled_result(out: str, err: str, t0: float, *, kill_confirmed: bool | None = None) -> str:
     """Format the result when the user cancelled a still-running command."""
-    partial = _truncate_tail((out or "") + (("\n[stderr]\n" + err) if err else ""))
+    partial = tasks_mod.bound_output((out or "") + (("\n[stderr]\n" + err) if err else ""))
     note = f"[cancelled by user after {fmt_dur(time.monotonic() - t0)}]"
     if kill_confirmed is None:
         kill_confirmed = ttyguard.CANCELLABLE.get("kill_confirmed", True)
@@ -112,12 +102,14 @@ def _bash_cancelled_result(out: str, err: str, t0: float, *, kill_confirmed: boo
 
 
 def _bash_completed_result(out: str, err: str, returncode: int) -> str:
-    """Format the result of a command that ran to completion."""
+    """Format the result of a command that ran to completion. Whole: tool_context bounds what the model
+    sees and saves the rest. A cut to the last 50 KB here lost the start without a word, and the saved file
+    was still called the full output (91 of 91 capped shell results, 2026-12)."""
     out = out or ""
     err = err or ""
     if err:
         out = (out + "\n[stderr]\n" + err) if out else "[stderr]\n" + err
-    out = _truncate_tail(out)
+    out = tasks_mod.bound_output(out)
     if returncode != 0:
         suffix = f"\n\n[command exited with code {returncode}]"
         out = (out + suffix) if out else suffix.strip()

@@ -140,6 +140,25 @@ def redact_secrets(text: str) -> str:
     return _ASSIGNMENT.sub(lambda m: f'{m.group("key")}{m.group("sep")}{REDACTED_MARKER}', text)
 
 
+#: `clean` works in pieces of about this many characters. One regex call holds the GIL until it returns,
+#: and 20 MB in one call held it for 2.4 s (measured 2026-12-26): the screen would freeze even from a thread.
+_CLEAN_PIECE = 1_000_000
+
+
+def clean(text: str) -> str:
+    """`strip_escapes` then `redact_secrets`, for output of any size. Pieces end at a line end, because the
+    masking works by line; a text up to one piece long gets exactly the two calls."""
+    out, at = [], 0
+    while at < len(text):
+        end = at + _CLEAN_PIECE
+        if end < len(text):
+            newline = text.find("\n", end)
+            end = len(text) if newline == -1 else newline + 1
+        out.append(redact_secrets(strip_escapes(text[at:end])))
+        at = end
+    return "".join(out)
+
+
 #: The exact mode set Textual's Windows driver enables — measured from
 #: .venv/Lib/site-packages/textual/drivers/windows_driver.py,
 #: _enable_mouse_support (SET_VT200, SET_ANY_EVENT, SET_VT200_HIGHLIGHT,
