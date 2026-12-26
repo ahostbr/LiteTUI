@@ -20,6 +20,7 @@ fails if this file's top released heading disagrees with it.
 
 ### Added
 - **LiteTUI installs and finds Basalt itself.** With no path set, the newest Basalt install that can run the chosen model is used. When none can, LiteTUI says what it would download and how big, and installs it after a yes (also `/engine install` or `/engine update`): the signed release from GitHub, its Python packages, and NVIDIA's cuBLAS. No Python or CUDA toolkit is needed first. `/model` lists every model once, from every install and from the `basalt-models` folder. The install-folder setting moved to Basalt > Advanced and is only for your own build.
+- **Your first order survives every compaction word for word.** A summary retells it in the model's words, and the next one retells that. LiteTUI now puts the first message of the conversation above each summary itself, with its date and a line that newer orders beat it. On by default: Settings > Compaction > Keep the first order word for word. Codex compacts by itself and is not touched; a conversation compacted before this version has no first message left to keep.
 - **A speed switch for Basalt models** (Settings > Basalt > speed: normal, mild, turbo). A pack offers its speeds in its own `.launch.json` (`{"speed": "turbo", "speeds": {"normal": {}, "turbo": {"route-prior": 0.03}}}`); blank uses the default named there, and a pack without speeds is not touched. `/engine start` says which speed it uses.
 
 ### Changed

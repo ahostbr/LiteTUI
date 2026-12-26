@@ -36,7 +36,7 @@ from pathlib import Path
 
 from rich.text import Text
 
-from litetui import claude_cache, owner_mode
+from litetui import claude_cache, first_order, owner_mode
 from litetui.claude_backend import COMPACT_MARKER
 from litetui.claude_turn import (
     effort_for,
@@ -269,7 +269,9 @@ async def compact(app, extra: str = "", *, auto: bool = False, handoff: str | No
                                       if prev_seed_summary else ([], []))
     files_modified = LiteTUI._merge_paths(carried_modified, list(writes))
     summary = LiteTUI._with_file_blocks(summary, carried_read, files_modified)
-    seed = summary + (f"\n\n[Agent's pre-compaction handoff]\n{handoff}" if handoff else "")
+    order_block = (first_order.block(body_prev, prev_seed_summary, getattr(app, "convo_path", None))
+                   if getattr(app.settings, "compact_keep_first_order", False) else "")
+    seed = first_order.above(summary, order_block) + (f"\n\n[Agent's pre-compaction handoff]\n{handoff}" if handoff else "")
     try:
         await backend.close()
     except Exception as exc:  # noqa: BLE001 - reported; the new segment still owns the summary
