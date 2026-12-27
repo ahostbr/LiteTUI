@@ -18,20 +18,43 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-27
+
+LiteTUI finds and installs Basalt by itself, runs independent tool calls at the same time, keeps your first order word for word through every compaction, and stops a local model that is stuck repeating itself. Security and stability update. Nothing here has been checked end to end by the maintainer.
+
 ### Added
 - **LiteTUI installs and finds Basalt itself.** With no path set, the newest Basalt install that can run the chosen model is used. When none can, LiteTUI says what it would download and how big, and installs it after a yes (also `/engine install` or `/engine update`): the signed release from GitHub, its Python packages, and NVIDIA's cuBLAS. No Python or CUDA toolkit is needed first. `/model` lists every model once, from every install and from the `basalt-models` folder. The install-folder setting moved to Basalt > Advanced and is only for your own build.
 - **A reply that gets stuck repeating itself is dropped and asked for once more.** A local model could write the same few lines until the output limit, 25,000 tokens in the case seen. LiteTUI now stops it after about 4,000 characters of repetition, says so in the transcript and in the conversation, and asks again; a second loop in a row runs on as before. Local engines only, never once a tool call has begun, off in benchmarks. On by default: Settings > Agent loop > Retry a reply that repeats itself.
 - **Your first order survives every compaction word for word.** A summary retells it in the model's words, and the next one retells that. LiteTUI now puts the first message of the conversation above each summary itself, with its date and a line that newer orders beat it. On by default: Settings > Compaction > Keep the first order word for word. Codex compacts by itself and is not touched; a conversation compacted before this version has no first message left to keep.
 - **A speed switch for Basalt models** (Settings > Basalt > speed: normal, mild, turbo). A pack offers its speeds in its own `.launch.json` (`{"speed": "turbo", "speeds": {"normal": {}, "turbo": {"route-prior": 0.03}}}`); blank uses the default named there, and a pack without speeds is not touched. `/engine start` says which speed it uses.
+- **gpu_job.** One GPU-heavy command per call, with the seat's own engine suspended meanwhile. A program already holding more than 1 GiB of the card refuses the call by name, every call asks you first, and the engine comes back afterwards, also after a failure.
+- **Local subagents start together.** When the children run on a local engine, the subagent calls of one round start at the same time so Basalt can batch them.
+- **More for host programs.** `--engine-status` reports each engine's state and model, `--settings-schema` and `--set-settings` export every engine's settings, `--list-models` lists the models. A refused launch can leave its reason in a file for the program that started it.
+- **More Basalt settings.** How many conversations run at once, `/engine vram N|full` to lend graphics memory to another program without a restart, and a switch for the thinking floor.
+- **A benchmark mode.** `--mode litebench` gives a model only the benchmark's own prompt and tools and records every request.
 
 ### Changed
 - **`litetui --litebench-info` also names the user's limits** (turns, reply tokens, thinking, compaction), so a benchmark can think, compact and stop as LiteTUI does in daily work. In `--mode litebench` a host may now switch compaction on; it stays off otherwise.
 - **`turn_end` says `compacting: true`** when a turn only pauses for a compaction, and a compaction that wrote no summary now sends its `compaction` event too. A host could take the one for the end of the task and waited for the other in vain.
+- **Tool calls that do not depend on each other run at the same time.** No setting. Approvals are still asked one at a time and results keep their order. Two shell commands overlap only when both are plainly read-only; writes and edits always run alone.
+- **A shell command moves to the background after 5 seconds, not 30.** A saved 30, the old default, becomes 5 once; a 30 chosen afterwards stays.
+- **Agents reach for a real browser first** when they read the web, and try more before they call a page unreachable.
+- **Stricter checks around shell commands.** Deleting is a tool of its own that always asks.
+- **Compaction works in slices.** A long conversation is summarised piece by piece with a running list of the files touched, and the rows say `Slice i/N`.
+- **An interactive seat asks before it acts on an unattended turn.**
+- **Inside LiteSuite the footer hides** and its rows appear in LiteSuite's terminal footer.
+- **A Basalt context setting above the model's own maximum is lowered, not refused**, and the start notice says so. A model whose limit is unknown gets the number you asked for.
 
 ### Fixed
 - **A large file read arrives whole.** `read` returned up to 50 KB, just over the 50,000 characters a tool result may have, so a file that filled it was cut a second time and the model saw 4,000 characters of it, while the note told it to go on after the rest. `read` now stops at 48 KB.
 - **The file named "Full output" really is the full output.** A shell result was cut to its last 50 KB and an MCP result to its first 50,000 characters before it was saved, so the rest was gone. Both are now saved whole, up to 20 million characters (above that the note says its middle is cut), and keys are masked in the file as on screen. The log and the message of a command that ran in the background are masked too. A compaction in slices also keeps the end of a long tool result, where errors and test totals stand.
 - **A price in a command is no longer taken for an address.** `120.50` in a file, a string or a calculation was read the way the socket layer reads it, as 120.0.0.50, and the command was refused. Short forms now count only where a host stands: a URL, an argument of a network command, a proxy, an option such as `--host=`, a call that connects. Addresses with four parts are checked everywhere, as before.
+- **MCP calls to a localhost server no longer lose 2 seconds each.**
+- **The context meter counts what came in since the last reply**, so a nearly full window compacts in time instead of failing.
+- **Basalt:** a vision tower inside a pack turns vision on; a server that is still loading counts as starting, not as dead; a sent message starts the chosen engine; an earlier failed start no longer hides an engine's own settings.
+- **A Git Bash path (`/c/...`) reaches the same file in every file tool.**
+- **A long think no longer freezes the window.** `/cron list` marks a job that can never run in this seat. A background shell that died reports an error, not an empty result. A command sent as a prompt ends the host's turn.
+- **A spawned seat no longer mails its spawner** about small tool errors it has already worked around.
 
 ## [0.34.0] - 2026-12-05
 
