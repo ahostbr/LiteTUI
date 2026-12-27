@@ -72,6 +72,7 @@ _WORKING_SETTINGS = (
     "strata_reasoning_budget_tokens", "strata_thinking_floor",
     "autocompact_enabled", "autocompact_at_percent", "compact_max_tokens", "compact_max_tool_iters",
     "compact_keep_recent", "compact_keep_recent_tokens", "compact_chunk_tokens", "compact_thinking_level",
+    "compact_keep_first_order",
 )
 
 _SAMPLING = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty", "frequency_penalty",

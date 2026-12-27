@@ -696,6 +696,9 @@ class Settings:
     #: pin the message-count contract cannot be verified in this worktree's
     #: test context (the owned_app fixture cluster fails on clean develop too).
     compact_keep_recent_tokens: int = 0
+    #: Put the first order of the conversation above every summary, word for word and dated, instead of only
+    #: in the model's retelling (first_order.py). Costs about 150 tokens for a usual order, at most about 2,000.
+    compact_keep_first_order: bool = True
     #: T1460: chunk budget for a big FIRST compaction. When the history to be
     #: summarised is estimated over this many tokens, compaction splits it into
     #: ~this-sized chunks at safe boundaries, summarises each chunk with one

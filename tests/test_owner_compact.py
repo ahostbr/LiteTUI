@@ -254,7 +254,7 @@ def test_without_owner_mode_nothing_changes(make_app, owner_dir, monkeypatch):
     handoff = Handoff([])
     events, calls, system = _drive(app, [_summary()], owner_dir, monkeypatch, handoff, writes_on=())
     assert handoff.calls == [] and events == ["truncate"]
-    assert _last_user(calls[0]) == app_mod.COMPACT_PROMPT
+    assert _last_user(calls[0]) == app_mod.COMPACT_PROMPT + app_mod.first_order.PROMPT_NOTE
     assert app._owner_compact_now is None and len(calls) == 1
     assert not any("NOT committed" in m for m in system)
 

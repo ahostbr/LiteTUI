@@ -43,7 +43,7 @@ from litetui import paths
 from litetui import tasks as tasks_mod
 from litetui import prompt_compiler
 from litetui import runtime_log, spawner_errors
-from litetui import owner_mode
+from litetui import first_order, owner_mode
 from litetui.friendly_errors import present
 from litetui.conversation import (
     CONVO_SEED_FILES,
@@ -11864,6 +11864,8 @@ class LiteTUI(App):
         # the original window.
         prev_summary = self._previous_summary_text(body)
         head_for_summary = self._strip_summary_pair(head) if prev_summary else head
+        order_block = (first_order.block(body, prev_summary, self.convo_path)
+                       if getattr(self.settings, "compact_keep_first_order", False) else "")
         # T1460 cumulative file lists: carried from the previous summary's tags
         # plus every read/write/edit path in the slice being summarised now.
         carried_read, carried_modified = (self._file_lists_from_text(prev_summary)
@@ -11932,6 +11934,8 @@ class LiteTUI(App):
                 "it into your structured summary: fold its Goal, decisions, "
                 "paths, numbers and open items into the sections, dropping "
                 "nothing.]\n" + prev_summary)
+        if order_block:
+            prompt_content += first_order.PROMPT_NOTE
         if files_read or files_modified:
             prompt_content += (
                 "\n\n[Carried file lists — merge into your <read-files> / "
@@ -12458,7 +12462,7 @@ class LiteTUI(App):
         pair = [
             {
                 "role": "user",
-                "content": SUMMARY_MARKER + "\n\n" + summary,
+                "content": SUMMARY_MARKER + "\n\n" + first_order.above(summary, order_block),
             },
             {"role": "assistant", "content": "Understood — I have that context."},
         ]

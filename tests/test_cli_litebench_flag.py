@@ -162,7 +162,7 @@ def test_the_run_has_its_own_data_folder_and_settings(tmp_path):
 
 #: On by default and harmless in a bench run: drawing, finding files, speed of a server, a safety net.
 HARMLESS = {
-    "autoscroll", "egress_block_enabled", "image_viewer_enabled", "show_stop_line", "show_thinking",
+    "autoscroll", "compact_keep_first_order", "egress_block_enabled", "image_viewer_enabled", "show_stop_line", "show_thinking",
     "llama_default_kv_quant", "llama_scan_hf_cache", "llama_scan_litesuite", "llama_scan_lmstudio",
     "ninfer_fast_prefill_kernel", "tts_litesuite_first",  # nothing speaks with tts_enabled off
 }
