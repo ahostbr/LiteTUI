@@ -4,7 +4,7 @@ The ONLY critical plugin — a chat harness that boots without the ability to
 run a command or read a file is a broken checkout pretending to work, so a
 registration failure here aborts boot instead of degrading. Everything in
 this module moved VERBATIM out of app.py in the plugin split; limits mirror
-pi's defaults (2000 lines / 50KB).
+pi's defaults (2000 lines / 50KB), `read` a little under (see TOOL_MAX_BYTES).
 """
 from __future__ import annotations
 
@@ -29,7 +29,9 @@ from litetui import tool_schemas
 from litetui.tool_policy import NETWORK_READ_POLICY, READ_POLICY, SHELL_POLICY, WRITE_POLICY
 
 TOOL_MAX_LINES = 2000
-TOOL_MAX_BYTES = 50 * 1024  # 50KB
+# Under tool_context.TOOL_RESULT_CAP (50,000 characters) with room for the note and the path. At 50 KB a full
+# read went over that cap and was cut again, to 1,500 characters of head and 2,500 of tail.
+TOOL_MAX_BYTES = 48 * 1024
 WEB_FETCH_MAX_CHARS = 20_000
 WEB_FETCH_TIMEOUT_S = 20
 BASH_DEFAULT_TIMEOUT_S = 120

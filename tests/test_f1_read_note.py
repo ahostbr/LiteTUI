@@ -139,20 +139,20 @@ def test_an_untouched_read_carries_no_note(tmp_path):
     assert _read({"path": str(p)}) == "just text\n"
 
 
-def test_note_survives_the_second_layer(tmp_path):
-    """Through cap_tool_result (>50 K results are replaced by a head+tail
-    excerpt of 1500/2500 chars), the head note must still be in front of
-    the agent — it is the only file-level truth the capped layer carries."""
-    p = tmp_path / "big2.txt"
-    # write_bytes: write_text would translate \n to \r\n on Windows and the
-    # served-content assertions must see exactly the bytes this file means.
-    p.write_bytes(("\n".join(f"line {i:05d} " + "x" * 30 for i in range(3000))
+def test_a_full_read_reaches_the_model_uncut(tmp_path):
+    """At 50 KB a full read was over the 50,000 characters every tool result may have, so
+    the model got 1,500 characters of head and 2,500 of tail, and an offset that skipped
+    everything between. A read must fit with its note, also with a long path."""
+    folder = tmp_path / ("d" * 60)
+    folder.mkdir()
+    p = folder / ("n" * 60 + ".txt")
+    # Long lines: the BYTE cap fires, so the result is as large as `read` can make it.
+    p.write_bytes(("\n".join(f"line {i:05d} " + "x" * 60 for i in range(1900))
                    ).encode("utf-8"))
     raw = _read({"path": str(p)})
-    assert len(raw) > tool_context.TOOL_RESULT_CAP, "repro no longer exercises the cap layer"
+    assert "KB cap hit" in _note_of(raw), "repro no longer fills the byte cap"
     final = tool_context.cap_tool_result(raw, tmp_path / "convo", tmp_path / "data", "read")
-    assert "[read TRUNCATED" in final[:1500], (
-        f"the note did not survive into the head excerpt: {final[:200]!r}")
+    assert final == raw, f"the read was cut a second time: {len(raw)} -> {len(final)} characters"
 
 
 def test_the_old_tail_wording_is_gone(tmp_path):
