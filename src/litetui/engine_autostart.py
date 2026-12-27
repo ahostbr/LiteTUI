@@ -153,7 +153,10 @@ def settle(app, backend) -> bool:
     app._engine_autostart_held = []
     if not held:
         return False
-    served = app.backend is backend and backend._health_state(backend.host()) == "loaded"
+    # NInfer answers only up or down, it has no `_health_state`: then the app's own connection decides.
+    health = getattr(backend, "_health_state", None)
+    ready = health(backend.host()) == "loaded" if callable(health) else not nothing_serving(app)
+    served = app.backend is backend and ready
     if served:
         app._flush_pending_input()
     else:

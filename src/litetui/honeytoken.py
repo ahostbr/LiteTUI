@@ -14,6 +14,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import ttyguard
+
 STORE = Path.home() / ".litesuite" / "honeytokens.json"
 
 BLOCK_MESSAGE = (
@@ -60,10 +62,9 @@ def alarm(detail: str) -> None:
     if not (isinstance(cmd, list) and cmd):
         return
     try:
-        subprocess.Popen(
+        ttyguard.popen(
             [*cmd, f"HONEY TOKEN TRIPPED in LiteTUI: {detail}"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     except OSError:
         pass
