@@ -28,6 +28,7 @@ fails if this file's top released heading disagrees with it.
 - **`turn_end` says `compacting: true`** when a turn only pauses for a compaction, and a compaction that wrote no summary now sends its `compaction` event too. A host could take the one for the end of the task and waited for the other in vain.
 
 ### Fixed
+- **A large file read arrives whole.** `read` returned up to 50 KB, just over the 50,000 characters a tool result may have, so a file that filled it was cut a second time and the model saw 4,000 characters of it, while the note told it to go on after the rest. `read` now stops at 48 KB.
 - **The file named "Full output" really is the full output.** A shell result was cut to its last 50 KB and an MCP result to its first 50,000 characters before it was saved, so the rest was gone. Both are now saved whole, up to 20 million characters (above that the note says its middle is cut), and keys are masked in the file as on screen. The log and the message of a command that ran in the background are masked too. A compaction in slices also keeps the end of a long tool result, where errors and test totals stand.
 - **A price in a command is no longer taken for an address.** `120.50` in a file, a string or a calculation was read the way the socket layer reads it, as 120.0.0.50, and the command was refused. Short forms now count only where a host stands: a URL, an argument of a network command, a proxy, an option such as `--host=`, a call that connects. Addresses with four parts are checked everywhere, as before.
 
