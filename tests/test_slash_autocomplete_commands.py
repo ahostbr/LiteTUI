@@ -274,9 +274,10 @@ async def test_completing_a_command_produces_a_command_that_runs(tmp_path: Path)
         box = a.query_one("#message-input", m.Input)
         box.focus()
         box.value = "/rena"
-        await pilot.pause()
+        # Tab completes only while the list is up; before that it moves the focus on.
+        assert await _settle(pilot, lambda: a._skill_ac.display), "the list never came up"
         await pilot.press("tab")
-        await pilot.pause()
+        await _settle(pilot, lambda: box.value != "/rena")
         assert box.value == "/rename ", f"tab did not complete: {box.value!r}"
 
         a._system = lambda s, *x, **k: said.append(str(s))
