@@ -47,6 +47,8 @@ if str(SRC) not in sys.path:
 # Disable live transport before test imports, including an inherited empty value.
 # Transport tests may override this only after installing their own substitutes.
 os.environ["LITETUI_NO_HARNESS"] = "1"
+# Inside a LiteSuite pane LiteTUI hides its footer; the tests measure it. Same result from any terminal.
+os.environ.pop("LITESUITE_LEAF_ID", None)
 
 # ?? C1: THE INHERITED NO_PROXY MUST NOT BE ABLE TO KILL THE SUITE. httpx 0.28
 # turns EVERY NO_PROXY entry into an `all://*<entry>` URL pattern, and a

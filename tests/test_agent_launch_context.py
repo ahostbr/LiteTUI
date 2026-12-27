@@ -61,7 +61,7 @@ def registration_host(owned, *, succeeds):
         return succeeds
     seat.register = register
     app = SimpleNamespace(_agent_session=owned, seat=seat, _owned_registration_lock=asyncio.Lock(),
-                          _owned_launch_error=None, _cli_launch_error=None,
+                          _owned_launch_error=None, _cli_launch_error=None, _publish_litesuite_footer=lambda **_: None,
                           store=SimpleNamespace(release=lambda: calls.append('conversation-release')))
     return app, calls
 
