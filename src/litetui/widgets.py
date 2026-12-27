@@ -57,7 +57,7 @@ from litetui.side_panel import SwapButton, close_dialog
 from textual.widgets import (
     Button, Footer, Header, Input, OptionList, Static, )
 from textual.widgets.option_list import Option
-from textual import work, on
+from textual import events, work, on
 from rich.cells import cell_len
 from rich.text import Text
 
@@ -150,6 +150,12 @@ class SkillAutocomplete(Vertical):
         self._matches = []
 
 
+def one_line(text: str) -> str:
+    """Pasted text as the one-line message box can hold it: its lines joined, none lost."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return text if len(lines) == 1 else " ".join(line for line in lines if line.strip())
+
+
 class PromptInput(Input):
     """The message box. Steals a few keys ONLY while the picker is open,
     and provides up/down history recall when it is closed.
@@ -180,6 +186,10 @@ class PromptInput(Input):
         width = max(1, cell_len(self.value[pos:pos + 1]))
         x = self._position_to_cell(pos) - self.scroll_offset.x
         self.refresh(Region(x, 0, width, 1))
+
+    def _on_paste(self, event: events.Paste) -> None:
+        """Textual's own handler runs after this one and keeps only the first line."""
+        event.text = one_line(event.text)
 
     def push_history(self, text: str) -> None:
         if text and (not self._history or self._history[-1] != text):

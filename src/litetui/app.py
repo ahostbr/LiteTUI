@@ -109,6 +109,7 @@ from litetui.widgets import (  # noqa: F401  (re-exported for existing callers)
     _at_bottom,
     _FoldHeader,
     _mark_delivered,
+    one_line,
 )
 # O2: nine stateless helpers now live in `appsvc`. They take `app` as their
 # first parameter because they still READ app state — the coupling is visible
@@ -8766,9 +8767,7 @@ class LiteTUI(App):
         """Splice text at the cursor. Returns the number of chars inserted."""
         # A multi-line paste would otherwise submit on the first newline and
         # drop the rest; join instead so nothing is lost.
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-        if "\n" in text:
-            text = " ".join(part for part in text.split("\n") if part.strip())
+        text = one_line(text)
         if not text:
             return 0
         inp = self.query_one("#message-input", Input)
