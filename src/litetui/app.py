@@ -10114,6 +10114,10 @@ class LiteTUI(App):
         retry_budget = model_transport.CodexRequestRetry() if recover_request else None
         retry_kwargs = None
         auto_continues = 0      # thinking-only rounds answered with a continue, in a row
+        from litetui import repeat_guard
+        watch_repeats = (not native_loop and self.backend.name in repeat_guard.BACKENDS
+                         and getattr(self.settings, "retry_repeating_reply", True))
+        repeat_dropped = False  # one retry; a second loop in a row runs on as it always did
         _iteration = 0
         while _iteration < self.settings.tool_iterations:
             # /pause: THE WHOLE LOOP HOLDS HERE. the user, 2026-09-18: "the entire
@@ -10211,6 +10215,8 @@ class LiteTUI(App):
             # compacts first, through the same door as the pause between tool iterations.
             guard_ceiling = guard_prompt = None
             guard_clamped = guard_cut = False
+            repeats = repeat_guard.RepeatGuard() if watch_repeats and not repeat_dropped else None
+            repeat_cut = False
             if not native_loop and retry_kwargs is None:
                 guard_ceiling = TurnEngine.context_guard_ceiling(
                     enabled=self.settings.autocompact_enabled,
@@ -10527,6 +10533,11 @@ class LiteTUI(App):
                         if visible_delta:
                             emit_delta({"type": "text_delta", "text": visible_delta})
                         sink.show(recap_stream.visible)
+                    # Not once a tool call has begun: repetitive arguments are a file being written.
+                    if (repeats is not None and not tool_acc and not getattr(delta, "tool_calls", None)
+                            and (repeats.stuck("thinking", token) or repeats.stuck("answer", delta.content))):
+                        repeat_cut = True
+                        break  # the finally below closes the stream, which stops the engine
                     if TurnEngine.context_guard_hit(ceiling=guard_ceiling, prompt_tokens=guard_prompt,
                                                     streamed_tokens=self._tps.tokens_estimate):
                         # The reply reached the guard anyway (an engine that ignores max_tokens, or a
@@ -10646,6 +10657,19 @@ class LiteTUI(App):
                 if hasattr(stream, "close"):
                     await stream.close()
 
+            if repeat_cut and not self._stop_requested:
+                repeat_dropped = True
+                sink.cancel()
+                self._elapsed.stop_body()
+                self._thinking_done()
+                widget.set_summary("Dropped: it repeated itself")
+                widget.set_answer("[this reply repeated the same text and was dropped; asking once more]")
+                widget.body.styles.text_style = "dim"
+                widget.settled = True
+                self._system("The model got stuck repeating the same text. That reply was dropped and the "
+                             "model is asked once more (Settings > Agent loop > Retry a reply that repeats itself).")
+                self._append({"role": "user", "content": repeat_guard.RETRY})
+                continue
             if guard_clamped and finish_reason == "length" and not self._stop_requested:
                 guard_cut = True  # the clamp is what ended this reply
             elif (finish_reason == "length" and not self._stop_requested and not native_loop
@@ -10799,6 +10823,7 @@ class LiteTUI(App):
                 self._guard_last_exit = None  # a request finished under the guard
             if text_full or tool_acc:
                 auto_continues = 0
+                repeat_dropped = False
             elif (reasoning.strip() and not native_loop and auto_continues < AUTO_CONTINUE_MAX
                   and getattr(self.settings, "auto_continue_after_thinking", True)):
                 # A THINKING-ONLY ROUND IS NOT AN ANSWER. Nothing above recorded it (no text, no tool call),

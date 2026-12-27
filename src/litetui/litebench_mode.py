@@ -38,6 +38,7 @@ FORCED: dict[str, Any] = {
     "auto_continue_after_thinking": False,
     "wake_after_compact": False,
     "clear_screen_after_compact": False,
+    "retry_repeating_reply": False,
     "codex_native_engine": False,
     "sidecar_enabled": False,
     "skills_enabled": False,
