@@ -210,6 +210,12 @@ def liteharness_command() -> list[str] | None:
     return [sys.executable, "-m", "liteharness.cli"] if reachable else None
 
 
+def no_fleet_here() -> bool:
+    """LiteHarness is not on this PC, so there is no fleet to join: a person's LiteTUI works alone.
+    A seat that LiteHarness started never asks this; for it a missing launcher stays a failure."""
+    return liteharness_command() is None
+
+
 def _cli(args: list[str], *, timeout: float):
     """THE ONE DOOR to the liteharness CLI. Every subprocess in this module
     goes through here, so the disabled-path check lives in ONE place.

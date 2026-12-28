@@ -2796,6 +2796,10 @@ class LiteTUI(App):
                 f"[!] mcp {name}: started but listed no tools after "
                 f"{len(MCP_RETRY_DELAYS)} retries; /mcp to reconnect")
 
+    def _works_alone(self) -> bool:
+        """A person's own LiteTUI on a PC without LiteHarness: nothing to register, nothing to block."""
+        return not getattr(self, '_spawned_marker', True) and harness_mod.no_fleet_here()
+
     async def _register_owned_startup(self) -> bool:
         """One strict receipt before a ready event or launch prompt, never races."""
         session = getattr(self, '_agent_session', None)
@@ -2812,6 +2816,8 @@ class LiteTUI(App):
                     # just switched has none. Not a failure (a recorded one blocks every send until restart);
                     # the send that follows a model choice registers it (_ensure_chat_ready).
                     return False
+                if not self.seat.registered and LiteTUI._works_alone(self):
+                    return True
                 if not self.seat.registered:
                     import threading
                     finished = threading.Event()
@@ -2888,6 +2894,10 @@ class LiteTUI(App):
               if getattr(self, '_agent_session', None) is not None
               else await asyncio.to_thread(self.seat.register))
         self._seat_started = True
+        if not (self.seat.registered or self._owned_launch_error) and LiteTUI._works_alone(self):
+            self._alone = True
+            self._refresh_ctx_label()
+            return  # no fleet on this PC: no inbox, no fleet tools, and no news either
         if ok and self._resumed_seat_name and self.seat.name != self._resumed_seat_name:
             async with self._seat_claim_lock:
                 await asyncio.to_thread(self.seat.claim_name, self._resumed_seat_name)
@@ -7120,6 +7130,8 @@ class LiteTUI(App):
             seat = getattr(self, "seat", None)
             if seat is not None and getattr(seat, "registered", False):
                 add("seat", str(seat.name), "bold #7d8799")
+            elif getattr(self, "_alone", False):
+                pass  # no fleet on this PC, so nothing is wrong and nothing is shown
             elif seat is not None:
                 add("seat", "unregistered", "#e5534b")
             else:
