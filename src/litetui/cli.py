@@ -53,6 +53,10 @@ def main() -> None:
         print(f"litetui {__version__}")
         return
 
+    # Before anything reads settings or conversations; no import of litetui.paths in it.
+    from litetui.data_home import bring_over_at_start
+    bring_over_at_start()
+
     if sys.argv[1:2] == ["prompt"]:
         from litetui.prompt_commands import main as prompts_main
         prompts_main(sys.argv[2:])

@@ -1,6 +1,6 @@
 """The path anchors — ONE owner for where the data lives.
 
-src/litetui/ is TWO levels below the repo root. Durable data defaults there —
+src/litetui/ is TWO levels below the repo root. In a checkout, durable data defaults there —
 .agents (owned homes), .convos (read-only archives), settings.json, skills/. Anchoring too shallow silently re-homes every store
 inside the package; test_paths.py proves the anchor by resolution.
 
@@ -28,17 +28,24 @@ package directory, where the files live (see pyproject package-data).
 import os
 from pathlib import Path
 
+from litetui import data_home
+
 ROOT = Path(__file__).resolve().parent.parent.parent
+#: Asked of the package's own place, not of ROOT: the suite points ROOT at scratch folders.
+_CHECKOUT = data_home.is_checkout()
 
 
 def data_root() -> Path:
     """Opt-in durable data location; resources/workspace retain their anchors.
 
-    Set before process startup. An unset/empty override preserves the legacy
-    location exactly; resolving ROOT here would change monkeypatched callers.
+    Set before process startup. Unset or empty: a checkout keeps its data in ROOT
+    (resolving it here would change monkeypatched callers), an installed copy in the
+    user's own folder, because its ROOT is the Python environment (data_home.py).
     """
     override = os.environ.get("LITETUI_DATA_ROOT")
-    return Path(override).expanduser().resolve() if override else ROOT
+    if override:
+        return Path(override).expanduser().resolve()
+    return ROOT if _CHECKOUT else data_home.user_data_home()
 
 
 # ── Prompt text: ships inside the package (T135) ────────────────
