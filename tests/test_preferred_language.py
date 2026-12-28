@@ -142,3 +142,36 @@ def test_a_first_run_with_no_one_to_ask_uses_english_for_the_session_and_saves_n
     asyncio.run(body())
     assert any(s.startswith("Model language: English for this session") for s in said), said
     assert not any(s.preferred_language for s in _isolated)
+
+
+# ── the first run says what the authority level means ────────────────────────
+
+def _first_start_lines(**settings):
+    said = []
+
+    async def body():
+        a = make_app(preferred_language="", **settings)
+        a._system = lambda msg, *x, **k: said.append(str(msg))
+        async with a.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+    asyncio.run(body())
+    return [s for s in said if s.startswith("Authority is ")]
+
+
+def test_a_first_start_says_what_autonomous_means_and_how_to_change_it(monkeypatch):
+    _brand_new_terminal(monkeypatch)
+    said = _first_start_lines(user_name_asked=False)
+    assert len(said) == 1, said
+    assert said[0].startswith("Authority is autonomous: ") and "without asking you" in said[0]
+    assert "Shift+Tab" in said[0]
+
+
+def test_a_later_start_does_not_repeat_the_authority_line(monkeypatch):
+    _brand_new_terminal(monkeypatch)
+    assert _first_start_lines(user_name_asked=True) == []
+
+
+def test_a_level_that_asks_needs_no_authority_line(monkeypatch):
+    _brand_new_terminal(monkeypatch)
+    monkeypatch.setattr(app_mod.tool_policy, "stops_you", lambda name: True)
+    assert _first_start_lines(user_name_asked=False) == []

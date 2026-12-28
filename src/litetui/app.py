@@ -2298,6 +2298,17 @@ class LiteTUI(App):
         return not (self.settings.user_name_asked or getattr(self.settings, "preferred_language", "")
                     or os.environ.get("LITETUI_TEST_USER_NAME_ASKED"))
 
+    def _first_run_authority(self) -> None:
+        """A new customer's first start says what the level in force means and how to change it. Only where the
+        first-run name is asked, and only for a level that never stops to ask."""
+        if not (self._brand_new_install() and self._should_ask_user_name()):
+            return
+        level = self._active_tool_profile
+        if tool_policy.stops_you(level):
+            return
+        self._system(f"Authority is {level}: LiteTUI uses its tools without asking you, also to change and delete "
+                     "files. Press Shift+Tab for another level; the line at the bottom shows which one is on.")
+
     def _first_run_language(self) -> None:
         """Ryan 2026-12-04: "on first load of a brand new litetui instance thats never run on that machine it must
         ask the lang". Asked in the same place, and only where, the first-run name is asked (a plain human
@@ -2376,6 +2387,7 @@ class LiteTUI(App):
         # Plugin activate() hooks — the side-effecting half of the lifecycle,
         # run where the monitors it will absorb have always started.
         plugins_mod.activate_plugins(self, self.plugins, self._plugin_manifests)
+        self._first_run_authority()
         # Pushed before the name question so it shows second (the name dialog is on top).
         self._first_run_language()
         if self._should_ask_user_name():

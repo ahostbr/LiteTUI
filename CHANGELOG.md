@@ -23,6 +23,7 @@ fails if this file's top released heading disagrees with it.
 ### Fixed
 - **An installed LiteTUI keeps your conversations, memory and settings in your own folder,** `~/.litetui`. They were in the Python environment's `Lib` folder, where a new environment or an uninstall took them away. What lies there is copied at the next start; the old copy stays. A source checkout keeps its data in the checkout, and `LITETUI_DATA_ROOT` still decides when it is set.
 - **An installed LiteTUI has all its tools.** The Chrome tool, screen control, `/mark`, the conversation search and three skills were missing from the package. On a PC with LiteSuite, LiteSuite's tools are offered too.
+- **The first start says what the authority level means.** LiteTUI starts as autonomous: its tools run without asking. A new install now says so, and that Shift+Tab changes it.
 
 ## [2.0.0] - 2026-12-27
 
