@@ -11,6 +11,7 @@ from setuptools.command.build_py import build_py
 
 HERE = Path(__file__).resolve().parent
 #: What an installed copy needs of tools/ and skills/. The rest there is for developing LiteTUI.
+#: MANIFEST.in names the same files for the source package (tests/test_shipped_parts.py).
 SHIPPED = (
     "tools/chrome-bridge/bridge.py",
     "tools/chrome-bridge/relayctl.py",

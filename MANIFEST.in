@@ -4,7 +4,18 @@
 recursive-include src/litetui/schemas *.json
 recursive-include src/litetui/prompts *.md
 recursive-include src/litetui/data *.json
-# What setup.py puts into the wheel from outside src/.
-include setup.py .mcp.json
-recursive-include tools *.py *.ps1 *.js *.json *.md
-recursive-include skills *.md
+# What setup.py puts into the wheel from outside src/ (its list SHIPPED, the same files).
+include setup.py
+include tools/chrome-bridge/bridge.py
+include tools/chrome-bridge/relayctl.py
+include tools/chrome-bridge/README.md
+include tools/chrome-bridge/extension/background.js
+include tools/chrome-bridge/extension/manifest.json
+include tools/convo_search.py
+include tools/pccontrol/marker_overlay.ps1
+include tools/pccontrol/pccontrol.py
+include tools/pccontrol/screenshot.ps1
+include skills/find-claude-skills/SKILL.md
+include skills/ls-bridge/SKILL.md
+include skills/remove-sprite-bg/SKILL.md
+include .mcp.json

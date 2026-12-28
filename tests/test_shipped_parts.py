@@ -90,3 +90,15 @@ def test_nothing_private_goes_out():
     for name in SHIPPED:
         text = (ROOT / name).read_text(encoding="utf-8")
         assert not re.search(r"\bRyan\b|C:[\\/]+Users[\\/]|C:[\\/]+Projects", text), name
+
+
+def test_the_source_package_names_the_same_files():
+    """Without them a wheel cannot be built from it; with all of tools/ it carries what no customer needs."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    shipped = re.findall(r'^    "([^"]+)",$', (root / "setup.py").read_text(encoding="utf-8"), re.M)
+    named = re.findall(r"^include (\S+)$", (root / "MANIFEST.in").read_text(encoding="utf-8"), re.M)
+    assert len(shipped) > 10 and sorted(named) == sorted(["setup.py", *shipped])
+    assert all((root / name).is_file() for name in shipped)
