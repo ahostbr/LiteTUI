@@ -21,10 +21,11 @@ fails if this file's top released heading disagrees with it.
 ## [2.0.1] - 2026-12-28
 
 ### Fixed
-- **LiteTUI answers on a PC without LiteHarness.** It tried to sign in to LiteHarness first, and without it every message was refused with "sending is disabled". Now it simply works alone; with LiteHarness installed nothing changes.
-- **An installed LiteTUI keeps your conversations, memory and settings in your own folder,** `~/.litetui`. They were in the Python environment's `Lib` folder, where a new environment or an uninstall took them away. What lies there is copied at the next start; the old copy stays. A source checkout keeps its data in the checkout, and `LITETUI_DATA_ROOT` still decides when it is set.
+- **LiteTUI works on its own.** LiteHarness is optional: messages are sent on a PC without it, and with it nothing changes.
+- **Your conversations, memory and settings are kept in your own folder,** `~/.litetui`. What an installed LiteTUI already has is copied there at the next start; the old copy stays. A source checkout keeps its data in the checkout, and `LITETUI_DATA_ROOT` still decides when it is set.
 - **An installed LiteTUI has all its tools.** The Chrome tool, screen control, `/mark`, the conversation search and three skills were missing from the package. On a PC with LiteSuite, LiteSuite's tools are offered too.
 - **The first start says what the authority level means.** LiteTUI starts as autonomous: it changes files and runs commands without asking, and only its delete tool always asks. A new install now says so, and that Shift+Tab changes it.
+- **Pasting several lines keeps all of them.** They land in the message box as one line.
 
 ## [2.0.0] - 2026-12-27
 
