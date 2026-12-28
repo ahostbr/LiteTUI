@@ -9,7 +9,7 @@ or released at the time — the project had no version at all until this file
 existed. Everything from 0.7.0 onward is assigned as it happens.
 
 Format follows [Keep a Changelog](https://keepachangelog.com). This project
-uses semantic versioning, pre-1.0: interfaces still move weekly.
+uses semantic versioning; interfaces still move weekly.
 
 The version itself lives in `version.py` and nowhere else. `tests/test_version.py`
 fails if this file's top released heading disagrees with it.
@@ -17,6 +17,10 @@ fails if this file's top released heading disagrees with it.
 ---
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-12-27
+
+Version 2.0, together with the whole Lite Suite.
 
 ## [0.35.0] - 2026-12-27
 
