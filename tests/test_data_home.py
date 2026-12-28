@@ -100,6 +100,19 @@ def test_a_fresh_install_says_and_writes_nothing(tmp_path):
     assert not (tmp_path / "home").exists()
 
 
+def test_a_large_copy_is_announced_before_it_starts(old, tmp_path, monkeypatch):
+    said, real = [], data_home._copy
+    monkeypatch.setattr(data_home, "_say", said.append)
+    monkeypatch.setattr(data_home, "_copy", lambda s, t: (said.append("copy"), real(s, t)))
+    monkeypatch.setattr(data_home, "LARGE", 10)
+    data_home.bring_over(old, tmp_path / "home")
+    assert "is copying" in said[0] and said[1] == "copy"
+    said.clear()
+    monkeypatch.setattr(data_home, "LARGE", 10**6)
+    data_home.bring_over(old, tmp_path / "second")
+    assert set(said) == {"copy"}
+
+
 def _asked(package_parent: Path, home: Path, **more) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("LITETUI_DATA_ROOT", "PYTHONPATH")}
     env |= {"USERPROFILE": str(home), "HOME": str(home), "PYTHONPATH": str(package_parent), **more}

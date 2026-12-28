@@ -26,6 +26,8 @@ FILES = ("settings.json", "jobs.json", "background-tasks.json", "hooks.json", "e
 #: Of these, each entry the user's folder does not have yet: two old environments can both be brought over.
 FOLDERS = (".agents", ".convos", "skills", "memory", "artifacts", "recordings", "output")
 RECEIPT = ".brought-over.json"
+#: From here on the copy takes long enough to be said before it starts.
+LARGE = 200 * 1024 * 1024
 _NOT_COPIED = shutil.ignore_patterns("*.lock", "*.lease", "*.tmp")
 
 
@@ -58,6 +60,15 @@ def _copy(source: Path, target: Path) -> None:
         shutil.rmtree(part) if part.is_dir() else part.unlink()
 
 
+def _size(source: Path) -> int:
+    files = [source] if source.is_file() else [p for p in source.rglob("*") if p.is_file()]
+    return sum(p.stat().st_size for p in files)
+
+
+def _say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
 def bring_over(old: Path | None = None, home: Path | None = None) -> str | None:
     """Copies a person's data from the old place once. Returns what to tell them, or None.
 
@@ -75,6 +86,10 @@ def bring_over(old: Path | None = None, home: Path | None = None) -> str | None:
     if not wanted or str(old) in receipt:
         return None
     copied, there = [], []
+    size = sum(_size(source) for source in wanted if not (home / source.relative_to(old)).exists())
+    if size >= LARGE:
+        _say(f"LiteTUI is copying your conversations, memory and settings ({size / 2**20:,.0f} MB) from {old} "
+             f"to {home}. This happens once; please wait.")
     for source in wanted:
         name = source.relative_to(old)
         target = home / name
@@ -101,4 +116,4 @@ def bring_over_at_start() -> None:
     except OSError as exc:
         said = f"LiteTUI could not copy all of your earlier data from {PACKAGE_ROOT}: {exc}. It tries again at the next start."
     if said:
-        print(said, file=sys.stderr)
+        _say(said)
