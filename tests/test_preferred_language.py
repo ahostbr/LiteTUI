@@ -163,6 +163,7 @@ def test_a_first_start_says_what_autonomous_means_and_how_to_change_it(monkeypat
     said = _first_start_lines(user_name_asked=False)
     assert len(said) == 1, said
     assert said[0].startswith("Authority is autonomous: ") and "without asking you" in said[0]
+    assert "delete tool always asks" in said[0]
     assert "Shift+Tab" in said[0]
 
 

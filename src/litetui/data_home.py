@@ -26,6 +26,8 @@ FILES = ("settings.json", "jobs.json", "background-tasks.json", "hooks.json", "e
 #: Of these, each entry the user's folder does not have yet: two old environments can both be brought over.
 FOLDERS = (".agents", ".convos", "skills", "memory", "artifacts", "recordings", "output")
 RECEIPT = ".brought-over.json"
+#: What this start had to say about the copy. The window shows it too (app.py on_mount).
+said: str | None = None
 #: From here on the copy takes long enough to be said before it starts.
 LARGE = 200 * 1024 * 1024
 _NOT_COPIED = shutil.ignore_patterns("*.lock", "*.lease", "*.tmp")
@@ -111,6 +113,7 @@ def bring_over(old: Path | None = None, home: Path | None = None) -> str | None:
 
 def bring_over_at_start() -> None:
     """A failed copy never keeps LiteTUI from starting; the next start tries again."""
+    global said
     try:
         said = bring_over()
     except OSError as exc:

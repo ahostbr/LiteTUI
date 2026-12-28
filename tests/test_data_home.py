@@ -113,6 +113,32 @@ def test_a_large_copy_is_announced_before_it_starts(old, tmp_path, monkeypatch):
     assert set(said) == {"copy"}
 
 
+def test_the_window_says_what_the_copy_said(monkeypatch):
+    """Printed before the window opens, a failed copy looked like lost conversations."""
+    import asyncio
+
+    from _owned_seat import owned_app
+
+    def fails():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(data_home, "said", None)
+    monkeypatch.setattr(data_home, "bring_over", fails)
+    monkeypatch.setattr(data_home, "_say", lambda text: None)
+    data_home.bring_over_at_start()
+    lines = []
+
+    async def body():
+        app = owned_app()
+        app._connect = lambda: None
+        app._system = lambda text, *a, **k: lines.append(str(text))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+
+    asyncio.run(body())
+    assert [line for line in lines if "could not copy all of your earlier data" in line and "disk full" in line]
+
+
 def _asked(package_parent: Path, home: Path, **more) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("LITETUI_DATA_ROOT", "PYTHONPATH")}
     env |= {"USERPROFILE": str(home), "HOME": str(home), "PYTHONPATH": str(package_parent), **more}

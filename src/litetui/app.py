@@ -118,7 +118,7 @@ from litetui.widgets import (  # noqa: F401  (re-exported for existing callers)
 from litetui import appsvc
 from litetui import scheduler as sched_mod
 from litetui import tool_context
-from litetui import seat_authority, tool_policy
+from litetui import data_home, seat_authority, tool_policy
 from litetui import egress_guard, egress_policy
 from litetui.turn_engine import (TurnEngine, side_call_reasoning_effort, unusable_tool_call_result,
                                  with_valid_tool_arguments)
@@ -2306,8 +2306,9 @@ class LiteTUI(App):
         level = self._active_tool_profile
         if tool_policy.stops_you(level):
             return
-        self._system(f"Authority is {level}: LiteTUI uses its tools without asking you, also to change and delete "
-                     "files. Press Shift+Tab for another level; the line at the bottom shows which one is on.")
+        self._system(f"Authority is {level}: LiteTUI changes files and runs commands without asking you; its "
+                     "delete tool always asks. Press Shift+Tab for another level; the line at the bottom shows which "
+                     "one is on.")
 
     def _first_run_language(self) -> None:
         """Ryan 2026-12-04: "on first load of a brand new litetui instance thats never run on that machine it must
@@ -2387,6 +2388,8 @@ class LiteTUI(App):
         # Plugin activate() hooks — the side-effecting half of the lifecycle,
         # run where the monitors it will absorb have always started.
         plugins_mod.activate_plugins(self, self.plugins, self._plugin_manifests)
+        if data_home.said:  # printed before the window opened, where nobody sees it
+            self._system(data_home.said)
         self._first_run_authority()
         # Pushed before the name question so it shows second (the name dialog is on top).
         self._first_run_language()
