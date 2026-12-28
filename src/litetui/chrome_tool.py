@@ -26,10 +26,11 @@ import os
 import sys
 from pathlib import Path
 
+from litetui import paths
 from litetui import ttyguard
 from litetui import tool_schemas
 
-ROOT = Path(__file__).resolve().parent.parent.parent  # repo root; src/ is below it
+ROOT = paths.SHIPPED  # repo root; in an installed copy litetui/shipped
 # Lives under tools/ since 2026-08-20. The gate below is
 # `SCRIPT.exists()`: a wrong path does not error, it removes the tool
 # from the model's list entirely — the capability just stops existing,

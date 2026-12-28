@@ -11,7 +11,7 @@ from litetui import paths, tool_schemas, ttyguard
 from litetui.plugins import PluginManifest
 from litetui.tool_policy import EXTERNAL_WRITE, PROCESS_EXECUTION, READ_ONLY, ToolPolicy
 
-CLI = paths.ROOT / 'tools' / 'convo_search.py'
+CLI = paths.SHIPPED / 'tools' / 'convo_search.py'
 TIMEOUT = 120  # lookup only; detached refresh child has its own 3600s budget
 MAX_LINES = 2000
 MAX_CHARS = 50_000

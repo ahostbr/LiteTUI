@@ -18,12 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from litetui import paths
 from litetui.monitor.targets import Target
 
-# Where the chrome-bridge lives, derived from this file so the probe finds it
-# without configuration — the same logic chrome_tool.py uses for its SCRIPT
-# constant. probe.py is at <ROOT>/src/litetui/monitor/, so ROOT is parents[3].
-_DEFAULT_BRIDGE_DIR = Path(__file__).resolve().parents[3] / "tools" / "chrome-bridge"
+# Where the chrome-bridge lives, found without configuration.
+_DEFAULT_BRIDGE_DIR = paths.SHIPPED / "tools" / "chrome-bridge"
 
 
 @dataclass

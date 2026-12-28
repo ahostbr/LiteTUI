@@ -70,7 +70,7 @@ def bring_over(old: Path | None = None, home: Path | None = None) -> str | None:
     wanted = [old / name for name in FILES if (old / name).is_file()]
     for name in FOLDERS:
         if (old / name).is_dir():
-            wanted += [p for p in sorted((old / name).iterdir()) if not p.name.endswith((".lock", ".lease", ".tmp"))]
+            wanted += [p for p in sorted((old / name).iterdir()) if not p.name.endswith((".lock", ".lease", ".tmp")) and p.name != "index.json"]
     receipt = _receipt(home)
     if not wanted or str(old) in receipt:
         return None

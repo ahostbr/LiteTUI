@@ -20,6 +20,7 @@ from pathlib import Path
 import json
 import tempfile
 import time
+from litetui import paths
 from litetui import tool_schemas
 
 SKILLS_DIR_NAME = "skills"
@@ -229,6 +230,8 @@ def discover_all(root: Path, extra=None) -> list[Skill]:
     loadable. Dropping is how a library gets quietly smaller than it looks.
     """
     got = discover(root)
+    if not paths.CHECKOUT:  # an installed copy: LiteTUI's own lie in the package
+        got += discover_dir(paths.SHIPPED / SKILLS_DIR_NAME, "litetui")
     for d in resolve_roots(DEFAULT_EXTRA_ROOTS if extra is None else extra):
         got += discover_dir(d, _label_for(d))
 
@@ -265,7 +268,7 @@ def cache_path(root: Path) -> Path:
 
 def _cache_roots(root: Path, extra) -> list[str]:
     """Ordered discovery inputs, including libraries with no skills yet."""
-    return [str((root / SKILLS_DIR_NAME).resolve())] + [
+    return [str((root / SKILLS_DIR_NAME).resolve()), str(paths.SHIPPED)] + [
         str(d) for d in resolve_roots(DEFAULT_EXTRA_ROOTS if extra is None else extra)
     ]
 

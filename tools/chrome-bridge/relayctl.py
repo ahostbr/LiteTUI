@@ -100,7 +100,7 @@ def start() -> str:
     flags = 0
     if sys.platform == "win32":
         # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. DETACHED_PROCESS still
-        # opened a visible venv console on Ryan's Windows 11 machine (T693), so
+        # opened a visible venv console on a Windows 11 machine (T693), so
         # "detached" was not the same property as "headless". The relay writes
         # both streams to files and reads DEVNULL; it needs no console at all.
         flags = 0x08000000 | 0x00000200

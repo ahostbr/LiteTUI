@@ -43,7 +43,7 @@ import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
-from litetui import harness, runtime_log, tasks, ttyguard
+from litetui import harness, paths, runtime_log, tasks, ttyguard
 from pathlib import Path
 
 MCP_LOG_NAME = "mcp.log"
@@ -695,8 +695,14 @@ def _flatten_content(result: dict) -> str:
 
 
 def config_files(root: Path) -> list[Path]:
-    """Existing MCP config files at the repo root, in precedence order."""
-    return [root / n for n in MCP_CONFIG_NAMES if (root / n).is_file()]
+    """Existing MCP config files at the repo root, in precedence order.
+
+    An installed copy brings LiteSuite's server along, last, and only on a PC that has LiteSuite.
+    """
+    found = [root / n for n in MCP_CONFIG_NAMES if (root / n).is_file()]
+    if not paths.CHECKOUT and (Path.home() / ".litesuite").is_dir():
+        found.append(paths.SHIPPED / WRITE_CONFIG_NAME)
+    return found
 
 
 def read_server_configs(cfg_paths: list[Path]) -> tuple[dict[str, dict], dict[str, str]]:

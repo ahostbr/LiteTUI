@@ -163,7 +163,7 @@ def launch(path: str, attached: bool = False) -> str:
 
     Electron/Node apps write console.* to stdout. If the child inherits our handles
     that output floods the caller's terminal — LiteSuite did exactly this, dumping its
-    main-process logs into Ryan's session. DETACHED_PROCESS + DEVNULL keeps the
+    main-process logs into the user's session. DETACHED_PROCESS + DEVNULL keeps the
     launched app's output out of the terminal and lets it outlive this process.
     Pass attached=True only when you actually want the child's output.
     """

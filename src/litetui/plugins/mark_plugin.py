@@ -16,10 +16,7 @@ from pathlib import Path
 from litetui import paths, ttyguard
 from litetui.plugins import PluginManifest
 
-# Derived from paths.ROOT, exactly as app.py:120 derives it -- NOT imported from
-# app.py, which a plugin cannot import without a cycle. Two derivations of one
-# fact exist only until the app.py copy is removed.
-MARK_SCRIPT = paths.ROOT / "tools" / "pccontrol" / "marker_overlay.ps1"
+MARK_SCRIPT = paths.SHIPPED / "tools" / "pccontrol" / "marker_overlay.ps1"
 
 
 def start_mark(app) -> None:

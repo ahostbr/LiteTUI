@@ -4,3 +4,7 @@
 recursive-include src/litetui/schemas *.json
 recursive-include src/litetui/prompts *.md
 recursive-include src/litetui/data *.json
+# What setup.py puts into the wheel from outside src/.
+include setup.py .mcp.json
+recursive-include tools *.py *.ps1 *.js *.json *.md
+recursive-include skills *.md

@@ -32,7 +32,9 @@ from litetui import data_home
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 #: Asked of the package's own place, not of ROOT: the suite points ROOT at scratch folders.
-_CHECKOUT = data_home.is_checkout()
+CHECKOUT = data_home.is_checkout()
+#: Where tools/, skills/ and .mcp.json lie that come with LiteTUI. The wheel has them inside the package (setup.py).
+SHIPPED = ROOT if CHECKOUT else Path(__file__).resolve().parent / "shipped"
 
 
 def data_root() -> Path:
@@ -45,7 +47,7 @@ def data_root() -> Path:
     override = os.environ.get("LITETUI_DATA_ROOT")
     if override:
         return Path(override).expanduser().resolve()
-    return ROOT if _CHECKOUT else data_home.user_data_home()
+    return ROOT if CHECKOUT else data_home.user_data_home()
 
 
 # ── Prompt text: ships inside the package (T135) ────────────────

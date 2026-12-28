@@ -18,6 +18,12 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-28
+
+### Fixed
+- **An installed LiteTUI keeps your conversations, memory and settings in your own folder,** `~/.litetui`. They were in the Python environment's `Lib` folder, where a new environment or an uninstall took them away. What lies there is copied at the next start; the old copy stays. A source checkout keeps its data in the checkout, and `LITETUI_DATA_ROOT` still decides when it is set.
+- **An installed LiteTUI has all its tools.** The Chrome tool, screen control, `/mark`, the conversation search and three skills were missing from the package. On a PC with LiteSuite, LiteSuite's tools are offered too.
+
 ## [2.0.0] - 2026-12-27
 
 Version 2.0, together with the whole Lite Suite.

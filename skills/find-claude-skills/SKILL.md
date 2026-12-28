@@ -6,7 +6,7 @@ description: Find and run a Claude skill that lives in the user's .claude direct
 # Find Claude skills
 
 A skill is a folder with a `SKILL.md` (often plus helper scripts like a
-`.ps1`). On this machine the skills Ryan has installed live under
+`.ps1`). On this machine the user's skills live under
 `%USERPROFILE%\.claude`, **not** in this project. There are two places to
 look, and one index that helps but can lie.
 
