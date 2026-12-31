@@ -132,6 +132,43 @@ def test_the_dialog_remembers_the_models_last_choice(owned_app):
                                          model_context_overrides={"strata:iq3_s": 90000}), body)
 
 
+# -- a model that is already loaded --------------------------------------------
+
+@pytest.mark.parametrize("typed,answer", [(None, None), ("32768", 32768)])
+def test_a_loaded_models_box_shows_its_size_and_says_a_new_number_reloads(owned_app, typed, answer):
+    async def main():
+        app = owned_app()
+        app.settings = Settings(default_context_length=32768,
+                                model_context_overrides={"lmstudio:iq3_s": 32768})
+        app.backend._model_info_sync = lambda key: (8192, "llm", True)
+        got = []
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            cc.ask(app, "lmstudio", "iq3_s", got.append)
+            await pilot.pause()
+            box = app.screen.query_one("#context-input")
+            assert box.value == "8192"
+            hint = str(app.screen.query_one("#context-hint").render())
+            assert "Loaded now with 8,192" in hint and "loads it again" in hint
+            if typed:
+                box.value = typed
+            await pilot.click("#context-set")
+            await pilot.pause()
+            assert got == [answer]
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("target", ["a", "b"])
+def test_a_new_size_for_a_loaded_model_loads_it_again(monkeypatch, target):
+    app, seen = _local_app("a")
+    app.settings = Settings(default_context_length=32768)         # the setting already holds the typed number
+    app.backend._model_info_sync = lambda key: (8192, "llm", True)
+    monkeypatch.setattr(model_switch, "switch_model", lambda a, t: True)
+    monkeypatch.setattr(cc, "ask", lambda a, backend, key, then, **k: then(32768))
+    model_switch._choose_model(app, target)
+    assert seen["apply"] == [True]
+
+
 # -- the wiring in /model ----------------------------------------------------
 
 def _local_app(model_id="a"):

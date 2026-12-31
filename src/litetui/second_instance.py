@@ -19,8 +19,16 @@ three inputs and they are all knowable without drawing anything.
 from __future__ import annotations
 
 
-def needs_vram_confirmation(*, sibling: str | None, already_loaded: bool) -> bool:
-    """True when a load must ask first.
+#: Kept free beside the weights: what a load takes besides its file.
+HEADROOM_MIB = 1024
+
+
+def needs_vram_confirmation(*, sibling: str | None, already_loaded: bool,
+                            need_mib: int | None = None, free_mib: int | None = None) -> bool:
+    """True when a load must ask first: another LiteTUI is open AND the numbers say the model does not fit.
+
+    Another window alone is no reason (the user, 2026-12-30: only real out of memory, no imagined ones). When
+    either number is unknown the model is loaded, and a real refusal by the engine is the answer.
 
     `sibling` is the name of another live local-model LiteTUI (None when none is
     present), and
@@ -30,12 +38,19 @@ def needs_vram_confirmation(*, sibling: str | None, already_loaded: bool) -> boo
     instance swapping models replaces its own weights; there is no second set.
     Prompting there would be the noise that teaches someone to stop reading.
     """
-    if sibling is None:
+    if sibling is None or already_loaded or need_mib is None or free_mib is None:
         return False
-    return not already_loaded
+    return need_mib + HEADROOM_MIB > free_mib
 
 
-def warning_text(sibling: str, model: str, *, needs_restart: bool = False) -> str:
+def _numbers(need_mib: int | None, free_mib: int | None) -> str:
+    if need_mib is None or free_mib is None:
+        return ""
+    return f" It needs about {need_mib / 1024:.1f} GB on the graphics card and {free_mib / 1024:.1f} GB is free."
+
+
+def warning_text(sibling: str, model: str, *, needs_restart: bool = False,
+                 need_mib: int | None = None, free_mib: int | None = None) -> str:
     """What the human reads. Two shapes, because the costs differ.
 
     🔴 THE RESTART CASE IS A DIFFERENT SENTENCE, NOT A LOUDER ONE. A hot load
@@ -53,14 +68,13 @@ def warning_text(sibling: str, model: str, *, needs_restart: bool = False) -> st
             f"Restart the shared server and load {model}?"
         )
     return (
-        f"Another LiteTUI instance is running ({sibling}).\n\n"
-        f"Loading a different model puts a second model in VRAM and can OOM "
-        f"depending on your setup. {sibling} also uses local model capacity.\n\n"
+        f"{model} may not fit.{_numbers(need_mib, free_mib)}\n\n"
+        f"Another LiteTUI is open ({sibling}) and may be using the graphics card.\n\n"
         f"Load {model} anyway?"
     )
 
 
-def refusal_text(sibling: str, model: str) -> str:
+def refusal_text(sibling: str, model: str, need_mib: int | None = None, free_mib: int | None = None) -> str:
     """What a HEADLESS child answers instead of prompting.
 
     🔴 IT REFUSES; IT DOES NOT ASSUME YES. An rpc child has no keyboard, and the
@@ -70,7 +84,6 @@ def refusal_text(sibling: str, model: str) -> str:
     cannot show it.
     """
     return (
-        f"refused: {sibling} is running and {model} is not loaded. Loading it "
-        f"would put a second model in VRAM. Load it from a LiteTUI window, or "
-        f"use the model that is already loaded."
+        f"refused: {model} may not fit beside {sibling}.{_numbers(need_mib, free_mib)} "
+        f"Load it from a LiteTUI window, or use the model that is already loaded."
     )

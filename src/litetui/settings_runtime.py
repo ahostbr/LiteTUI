@@ -83,8 +83,15 @@ def persist_settings(app, candidate, *, baseline=None, expected_revisions=None):
     directory = getattr(app, 'convo_dir', None)
     if directory is None:
         persisted = without_invocation(app, candidate)
+        # A dataclasses.replace() copy forgot what the file said, so every field would count as changed.
+        origin = getattr(app.settings if baseline is None else baseline, '_baseline', None)
+        carried = origin is not None and not hasattr(persisted, '_baseline')
+        if carried:
+            object.__setattr__(persisted, '_baseline', dict(origin))
         path = st.save(persisted)
         from copy import deepcopy
+        if carried:  # the next copy is made from this one
+            object.__setattr__(candidate, '_baseline', asdict(candidate))
         object.__setattr__(candidate, '_saved_values', deepcopy(asdict(persisted)))
         retire_invocation(app, candidate, {f.name for f in fields(st.Settings)})
         return SettingsSaveResult(persistence=(PersistenceDestinationResult(str(path), 'defaults', True),))
@@ -136,7 +143,8 @@ def save_selection_defaults(**choices):
     Start from disk and force only these keys into the atomic merge. Never
     copy a conversation's unrelated overrides or launch environment to defaults.
     """
-    allowed = {'backend', 'backend_chosen', 'default_model', 'ninfer_artifact'}
+    allowed = {'backend', 'backend_chosen', 'default_model', 'ninfer_artifact',
+               'llama_attach_hosts', 'llama_executable'}  # where a first window found llama.cpp
     if not choices.keys() <= allowed:
         raise ValueError('Not a backend/model selection')
     defaults = st.load()

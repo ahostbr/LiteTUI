@@ -27,6 +27,7 @@ def test_plain_cli_failed_registration_can_stage_until_normal_shutdown(
     cfg = settings.Settings()
     # A seat with no model has nothing to register yet (it is skipped, not failed), so the failure path needs one.
     cfg.default_model = "fixture-model"
+    cfg.pin_default_model = True  # a plain window never takes the settings pair otherwise (2026-12-30)
     cfg.user_name_asked = True
     cfg.user_name = "Offline fixture"
     monkeypatch.setattr(settings, "load", lambda: cfg)

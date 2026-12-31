@@ -66,7 +66,7 @@ class _OwnedFolder:
 
     def __init__(self, convo_dir):
         self._directory = Path(convo_dir)
-        self.authority = SimpleNamespace(backend=None, model=None, thinking_level=None)
+        self.authority = SimpleNamespace(backend=None, model=None, thinking_level=None, backend_unchosen=False)
 
     def conversation_directory(self, _name):
         return self._directory
@@ -280,7 +280,7 @@ def _launched_like_AcceptT1031(tmp_path: Path, flag_profile: str, saved_profile:
     # An owned launch acquires its session WITH the flags (agent_launch_context.ordinary),
     # so the session's saved authority is the flags' own and validate_execution agrees.
     h._agent_session.authority = SimpleNamespace(
-        backend="claude", model="claude-opus-5-5", thinking_level="high")
+        backend_unchosen=False, backend="claude", model="claude-opus-5-5", thinking_level="high")
     return h
 
 
@@ -350,7 +350,7 @@ def test_CONTROL_a_resume_on_its_born_backend_is_quiet(tmp_path: Path, monkeypat
     h = _BornHost(st.Settings(backend="codex"), tmp_path, "codex")
     # Owned storage: the agent's authority, not the global, is what a resume runs on.
     h._agent_session.authority = SimpleNamespace(
-        backend="claude", model="claude-opus-5-5", thinking_level=None)
+        backend_unchosen=False, backend="claude", model="claude-opus-5-5", thinking_level=None)
     h._adopt_convo_settings(born=False)
 
     assert h.backend.name == "claude", "the convo's own backend, not the global"

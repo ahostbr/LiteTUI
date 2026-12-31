@@ -56,22 +56,42 @@ async def test_section_toggle_hides_rows_without_unmounting_controls():
 
 
 @pytest.mark.asyncio
-async def test_search_jumps_to_tab_and_focuses_matching_footer_field():
+async def test_search_jumps_to_the_match_and_leaves_typing_in_the_box():
     app = SettingsHost()
     async with app.run_test(size=(120, 45)) as pilot:
         await pilot.pause()
         body = app.screen.query_one(SettingsBody)
         search = body.query_one("#set-search")
         search.focus()
-        search.value = "footer order"
+        # Key by key, as a person types: the field once took the focus after the first letter.
+        await pilot.press(*["space" if c == " " else c for c in "footer order"])
         await pilot.pause()
         await pilot.pause()
+        assert search.value == "footer order" and search.has_focus
 
         assert body.query_one("#set-tabs").active == "tab-interface"
         assert "1 section" in str(body.query_one("#set-search-status").render())
         target = body.query_one("#f-footer_order")
         assert target.display is True
+        await pilot.press("enter")
+        await pilot.pause()
         assert target.has_focus
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_only_searching_just_closes():
+    app = SettingsHost()
+    async with app.run_test(size=(120, 45)) as pilot:
+        await pilot.pause()
+        body = app.screen.query_one(SettingsBody)
+        body.query_one("#set-search").focus()
+        await pilot.press(*"footer")
+        await pilot.pause()
+        assert body._has_unsaved_changes() is False
+        body.request_cancel()
+        await pilot.pause()
+
+        assert not isinstance(app.screen, SettingsExitConfirm)
 
 
 @pytest.mark.asyncio

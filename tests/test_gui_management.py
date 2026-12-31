@@ -266,10 +266,16 @@ async def test_model_load_confirmation_is_explicit_and_stale_ids_fail(monkeypatc
     async def not_loaded(_):
         return (0, 0, False)
     monkeypatch.setattr(app.backend, "model_info", not_loaded)
+    from litetui import strata_engine
+    monkeypatch.setattr(app.backend, "load_size_mib", lambda _: 20000)  # it does not fit, so it asks
+    monkeypatch.setattr(strata_engine, "gpu_memory_mib", lambda: (8000, 32000))
     events = []
     monkeypatch.setattr(app, "_rpc_emit", events.append)
     waiting = asyncio.create_task(app._vram_gate_allows("another-model"))
-    await asyncio.sleep(0)
+    for _ in range(100):  # the sizes are read off the loop
+        await asyncio.sleep(0.01)
+        if events:
+            break
     request = events[-1]
     assert request["type"] == "model_load_requested"
     assert not waiting.done()

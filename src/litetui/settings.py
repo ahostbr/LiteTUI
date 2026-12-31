@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from litetui import skills as skills_mod  # for DEFAULT_EXTRA_ROOTS only
-from litetui.tool_policy import AUTONOMOUS
+from litetui.tool_policy import ASK, AUTONOMOUS
 
 SETTINGS_FILENAME = "settings.json"
 
@@ -865,7 +865,7 @@ class Settings:
     #: Maximum duration of a local speech child, seconds.
     tts_timeout: int = 300
     #: "pyttsx3" (Windows SAPI direct, offline, no download — the default) or
-    #: "edge" (Microsoft cloud neural voices; needs edge-tts + playsound).
+    #: "edge" (Microsoft cloud neural voices; needs edge-tts).
     tts_engine: str = "pyttsx3"
     #: SAPI voice NAME for the pyttsx3 engine (e.g. "Microsoft Zira Desktop");
     #: blank = the system default voice.
@@ -1003,6 +1003,35 @@ def _migrate_auto_background_file(path: Path) -> None:
                 _write(path, raw)
 
 
+def new_profile_level(path: Path) -> str | None:
+    """`ask` for a profile nobody has used yet (no settings file), else None.
+
+    Ryan 2026-12-30: a new customer is asked before LiteTUI runs or changes anything. A settings
+    file that exists keeps what it has, and one without the key was written while autonomous was
+    the default. (The test variable is the same one that says "not a first start".)
+    """
+    if path.exists() or os.environ.get("LITETUI_TEST_USER_NAME_ASKED"):
+        return None
+    return ASK
+
+
+def plain_profile(root: Path | None = None) -> bool:
+    """A new profile gets the short first request (litetui.plain_start), and so does an installed copy whose
+    rule and memory files nobody changed. A checkout's existing profile never does."""
+    from litetui import paths, plain_start
+
+    p = settings_path(root)
+    if not p.exists():
+        return new_profile_level(p) is not None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if isinstance(data, dict) and data.get("plain_start") is True:
+        return True
+    return not paths.CHECKOUT and plain_start.untouched(p.parent)
+
+
 def load(root: Path | None = None) -> Settings:
     """Defaults, then the settings file, then the environment."""
     s = Settings()
@@ -1033,6 +1062,7 @@ def load(root: Path | None = None) -> Settings:
             for k, v in data.items():
                 if k in known:
                     setattr(s, k, _coerce(k, v, getattr(s, k)))
+    s.tool_policy_profile = new_profile_level(p) or s.tool_policy_profile
     object.__setattr__(s, '_saved_values', asdict(s))
     for name, env_key in ENV_OVERRIDES.items():
         raw = os.environ.get(env_key)
@@ -1145,11 +1175,18 @@ def _save_locked(s: Settings, root: Path | None = None) -> Path:
 
     from litetui.secret_at_rest import to_disk
 
-    if base is None:
-        # Never loaded: this Settings IS the intent, so it authors every key.
-        merged.update({k: to_disk(k, v) for k, v in current.items()})
-    else:
-        merged.update({k: to_disk(k, v) for k, v in current.items() if base.get(k) != v})
+    saved_backend = merged.get("backend", Settings.backend)
+    # Never loaded: this Settings IS the intent, so it authors every key.
+    changed = current if base is None else {k: v for k, v in current.items() if base.get(k) != v}
+    merged.update({k: to_disk(k, v) for k, v in changed.items()})
+    # The file that makes a new profile an old one must say which level it was on.
+    if not p.exists() and current["tool_policy_profile"] == ASK:
+        merged["tool_policy_profile"] = ASK
+    if new_profile_level(p):
+        merged["plain_start"] = True
+    # The old backend's model id names nothing on a new one.
+    if changed.get("backend", saved_backend) != saved_backend and "default_model" not in changed:
+        merged["default_model"] = None
 
     if "tool_auto_background_s" in merged:
         merged[AUTO_BG_MARK] = True

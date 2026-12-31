@@ -75,8 +75,7 @@ def make_app(profile=AUTONOMOUS):
 
 def test_the_phrase_reads_level_on_not_mode_level():
     """the user's screenshots read "auto mode on", never "mode: auto"."""
-    assert profile_text(AUTONOMOUS).endswith(" on")
-    assert AUTONOMOUS in profile_text(AUTONOMOUS)
+    assert profile_text(AUTONOMOUS) == ">> acts without asking"  # plain words, Ryan 2026-12-30
     assert ":" not in profile_text(AUTONOMOUS)
 
 
@@ -124,10 +123,11 @@ def test_absence_renders_as_ABSENCE(missing):
 
 def test_the_cycle_is_ryans_order_and_wraps():
     """T085 took `scheduled` off the cycle ("scheduled should not be its own
-    mode"); 2026-09-24 removed it outright. Three levels, stepping down."""
+    mode"); 2026-09-24 removed it outright. "Asks first" joined at the bottom 2026-12-30."""
     assert tool_policy.cycle(AUTONOMOUS) == INTERACTIVE
     assert tool_policy.cycle(INTERACTIVE) == "strict"
-    assert tool_policy.cycle("strict") == AUTONOMOUS
+    assert tool_policy.cycle("strict") == "ask"
+    assert tool_policy.cycle("ask") == AUTONOMOUS
 
 
 def test_scheduled_is_GONE_and_UNREACHABLE_from_the_keyboard():
@@ -144,7 +144,7 @@ def test_scheduled_is_GONE_and_UNREACHABLE_from_the_keyboard():
 def test_cycling_OFF_scheduled_lands_back_in_the_selectable_set():
     """An old settings.json can still hold it. One press must escape, not
     stick — and must land on the NARROWEST selectable level, never the widest."""
-    assert tool_policy.cycle("scheduled") == STRICT
+    assert tool_policy.cycle("scheduled") == "ask"
 
 
 def test_the_selectable_set_is_every_profile():
@@ -166,7 +166,7 @@ def test_an_unrecognised_profile_cycles_DOWN_not_up():
     # What is asserted is unchanged: unknown lands on the NARROWEST level a
     # human may hold, never the widest.
     landed = tool_policy.cycle("not-a-profile")
-    assert landed == tool_policy.selectable_profile_names()[0] == STRICT
+    assert landed == tool_policy.selectable_profile_names()[0] == "ask"
     assert landed != AUTONOMOUS, "corrupt settings plus one keypress reached max authority"
 
 
@@ -430,7 +430,7 @@ def test_a_stored_scheduled_level_does_not_CRASH_the_settings_screen(tmp_path):
 def test_the_migration_never_lands_on_AUTONOMOUS(tmp_path):
     """Never the widest. Someone who chose read-only must not be silently
     upgraded to "never asks" -- `scheduled` lands on interactive (2026-09-24),
-    anything unrecognised on strict, the narrowest."""
+    anything unrecognised on ask, the narrowest."""
     import json
     from litetui import settings as settings_mod
 
@@ -440,7 +440,7 @@ def test_the_migration_never_lands_on_AUTONOMOUS(tmp_path):
         )
         got = settings_mod.load(tmp_path).tool_policy_profile
         assert got != AUTONOMOUS, f"{stored!r} was widened to autonomous"
-        assert got == (INTERACTIVE if stored == "scheduled" else STRICT), (stored, got)
+        assert got == (INTERACTIVE if stored == "scheduled" else "ask"), (stored, got)
 
 
 # ── persistence: the same ruling Ctrl+T got ────────────────────────────────

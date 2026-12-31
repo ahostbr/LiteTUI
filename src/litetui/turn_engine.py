@@ -493,7 +493,7 @@ class TurnEngine:
         # reads the `prompt_progress` chunks and shows a measured prefill %
         # instead of the previous-turn projection. Only NInfer serves it, so it
         # is gated on the backend name (the same shape as the codex gate above).
-        if backend_name == "ninfer":
+        if backend_name in ("ninfer", "llamacpp"):
             extra["return_progress"] = True
         # Only a request that thinks: a non-thinking one gets no cap, no floor and no extra room.
         budget_key = THINKING_BUDGET_KEY.get(backend_name)

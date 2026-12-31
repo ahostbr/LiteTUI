@@ -43,7 +43,8 @@ def resolve(*modules):
 
 
 def install_target():
-    return candidates()[0]
+    """The first candidate that runs: on a PC with no `python3`, the Store's placeholder comes first and cannot."""
+    return next((exe for exe in candidates() if supports(exe, ())), sys.executable)
 
 
 def invalidate():

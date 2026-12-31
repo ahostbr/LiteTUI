@@ -7,7 +7,7 @@ and asked for a scroll on EVERY delta, so N deltas cost O(N^2) and the event
 loop drained the backlog long after the engine had finished. The answer path
 never had this: `StreamSink` coalesces to one render per interval.
 
-Plan: C:/Projects/LiteSuite/Docs/Plans/litetui-speed-frontier-20261212/sub-ws1-litetui-throttle.md
+Plan: the LiteTUI speed plan, work stream 1 (throttle).
 """
 
 from __future__ import annotations

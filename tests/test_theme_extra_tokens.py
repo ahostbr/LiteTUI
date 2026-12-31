@@ -251,7 +251,7 @@ async def test_footer_colours_round_trip_and_preserve_warnings(tmp_path) -> None
         assert a.query_one(".ctx-label").styles.background.hex == "#142536"
         assert footer_colour("OpenBolt") == "#33ccff"
         assert footer_colour("27%") == "#33ccff"
-        assert footer_colour("autonomous on") == "#7aa2f7"
+        assert footer_colour("acts without asking") == "#7aa2f7"
         # The 63 this asserted was 76 columns minus the "commands" button (c01b9ab0);
         # the label now owns the footer's width.
         assert 0 < a.query_one(".ctx-label").content.cell_len <= a._footer_available_width
@@ -268,7 +268,7 @@ async def test_footer_colours_round_trip_and_preserve_warnings(tmp_path) -> None
         a.ctx_used = 75000
         a._refresh_ctx_label()
         await pilot.pause()
-        assert footer_colour("interactive on") == "#7d8799"
+        assert footer_colour("asks if dangerous") == "#7d8799"
         assert footer_colour("75%") == "#e8a33d"
 
         # Re-editing the ACTIVE name must invalidate CSS as well as Rich text.

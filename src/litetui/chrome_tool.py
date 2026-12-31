@@ -45,7 +45,7 @@ SHOT_DIR = RELAY_DIR
 
 ACTIONS = (
     "ping", "tabs", "nav", "text", "click", "write_text", "scroll", "shot",
-    "start", "stop", "status",
+    "close_tab", "start", "stop", "status",
 )
 
 _RELAY_HINT = (
@@ -226,6 +226,16 @@ def run(args: dict) -> str:
 
     if action in ("ping", "tabs"):
         return _run([action])
+
+    if action == "close_tab":
+        argv = ["close-tab"]
+        if args.get("tab_id") is not None:
+            try:
+                argv.append(str(int(str(args["tab_id"]).strip())))
+            except (TypeError, ValueError):
+                return (f"[error] chrome close_tab: tab_id must be a whole number, "
+                        f"got {args.get('tab_id')!r}")
+        return _run(argv, timeout=30)
 
     if action == "nav":
         url = args.get("url")

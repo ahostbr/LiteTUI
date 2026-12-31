@@ -30,7 +30,15 @@ class CustomBackend:
 
     def set_settings(self, settings):
         self._settings = settings
-        self._base = api_base(settings.custom_base_url) if settings.custom_base_url else 'http://127.0.0.1:0/v1'
+        # An address that is none must not end the app at start: it is said when the server is asked,
+        # and /settings stays open to correct it.
+        self._bad = None
+        self._base = 'http://127.0.0.1:0/v1'
+        if settings.custom_base_url:
+            try:
+                self._base = api_base(settings.custom_base_url)
+            except ValueError as exc:
+                self._bad = f'{exc}. Correct Custom server URL in /settings.'
 
     def base_url(self):
         return self._base
@@ -45,6 +53,8 @@ class CustomBackend:
         return os.environ.get(name, 'litetui') if name else 'litetui'
 
     def _get(self, path):
+        if self._bad:
+            raise BackendError(self._bad)
         try:
             with httpx.Client(timeout=10, headers={'Authorization': f'Bearer {self.api_key()}'}) as client:
                 response = client.get(self._base + path)

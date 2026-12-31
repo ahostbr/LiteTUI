@@ -118,6 +118,7 @@ with Chrome() as c:
 |---|---|
 | `ping()` | `{pong, version}` — `Chrome.mode` is `"direct"` or `"relay"` |
 | `tabs()` | list of `{id, url, title, active, windowId, status}` |
+| `close_tab(tab_id=None)` | `{closed, tab_id, url, title}` — closes one tab by id; omit id to close the active tab |
 | `navigate(url, tab_id=None, new_tab=False, timeout_ms=30000)` | `{tab_id, url, title}` |
 | `content(selector=None, tab_id=None)` | `{url, title, text, html}` |
 | `text(selector=None)` / `html(selector=None)` | `str` |
@@ -135,6 +136,7 @@ python bridge.py text h1
 python bridge.py click "a.more"
 python bridge.py shot                  # -> shots/shot-YYYYmmdd-HHMMSS.png
 python bridge.py shot out.jpg --jpeg --quality 60
+python bridge.py close-tab <id>      # close a tab (omit id for the active tab)
 ```
 
 ## Tests

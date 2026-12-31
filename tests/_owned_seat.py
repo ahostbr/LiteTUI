@@ -80,11 +80,12 @@ def control_external_effects(app=None, *, real_effects=()):
         _OBSERVER_APPS.append(app)
 
 
-def owned_app(*args, real_effects=(), app_class=None, **kwargs):
+def owned_app(*args, real_effects=(), app_class=None, plain=False, **kwargs):
     """Construct a real owned app; real_effects opts observer subjects out.
 
     `app_class` is a LiteTUI subclass a test needs (e.g. a capture driver); it
-    must pass **kwargs through to LiteTUI.__init__."""
+    must pass **kwargs through to LiteTUI.__init__. `plain` is the launch a person makes by
+    typing `litetui` (cli.py): an unused profile then has no backend and is asked."""
     control_external_effects(real_effects=real_effects)
     from litetui import app as app_mod
     from litetui import paths, settings
@@ -99,7 +100,7 @@ def owned_app(*args, real_effects=(), app_class=None, **kwargs):
     session = ordinary(paths.data_root(), settings.load(), notice=lambda _text: None,
                        spawned_identity=kwargs.get("spawn_identity"),
                        backend=kwargs.get("initial_backend"), model=model,
-                       thinking_level=kwargs.get("initial_thinking"))
+                       thinking_level=kwargs.get("initial_thinking"), plain=plain)
     _OPEN.append(session)
     app = (app_class or app_mod.LiteTUI)(*args, agent_session=session, **kwargs)
     _APPS.append(app)

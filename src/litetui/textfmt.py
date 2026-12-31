@@ -70,6 +70,7 @@ TOOL_DENIED_REQUIRED: dict[str, tuple[str, ...]] = {
     "profile": ("name", "reason"),
     "approval-timeout": ("name", "reason"),
     "by-user": ("name",),
+    "by-user-go-on": ("name",),
     "no-host": ("name",),
     "tool-disabled": ("name",),
     "tools-off": (),
@@ -95,6 +96,11 @@ TOOL_DENIED_FALLBACK: dict[str, str] = {
         "[policy denied by user] {name} — the user was asked and refused, so "
         "nothing ran and nothing changed. The turn ended there, by their "
         "choice. Do not retry and wait for their next message."
+    ),
+    "by-user-go-on": (
+        "[policy denied by user] {name} — the user was asked and said no, so "
+        "nothing ran and nothing changed. Do not retry it and do not reach for "
+        "another tool to do the same thing. Go on: answer them."
     ),
     "tool-disabled": (
         "[disabled] The user has switched `{name}` OFF in the tool list, so "
@@ -306,6 +312,15 @@ def render_progress(t0: float, now: float, prompt_tokens=None, learned_rate=None
     return base
 
 
+def reading_text(t0: float, now: float, readout, estimate: int) -> str:
+    """While a local model reads the request: how far it is where the engine says (llama.cpp), else how much."""
+    if readout is not None:
+        # llama.cpp counts in batches: a short request stays at 0 until it is done, which reads as stuck.
+        count = f"{readout[1]:,} of {readout[2]:,}" if readout[1] else f"{readout[2]:,}"
+        return f"{fmt_dur(now - t0)} … reading {count} tokens · Esc stops"
+    return f"{fmt_dur(now - t0)} … reading about {estimate:,} tokens · Esc stops"
+
+
 def is_reliable_rate_sample(prompt_tokens, first_token_s, floor: float = 0.25) -> bool:
     """Pure: the KV-cache gate. A rate sample is only trustworthy when the turn
     demonstrably REPROCESSED the prompt, which surfaces as a first-token latency
@@ -323,7 +338,7 @@ def profile_text(profile_name: str | None) -> str:
     """Pure: the authority-level field, one format for every surface -- the
     same arrangement `tps_text` has, and for the same reason.
 
-    Reads "<glyph> <level> on", copying the shape of Claude Code's footer that
+    Reads "<glyph> <level in plain words>", copying the shape of Claude Code's footer that
     the user pointed at ("`>> auto mode on`"), because that is the thing he asked
     for by example. The glyph is derived from `tool_policy.stops_you`, never
     from a table here: this module must not become the second place that has
@@ -343,7 +358,7 @@ def profile_text(profile_name: str | None) -> str:
     if not profile_name or profile_name not in tool_policy.PROFILES:
         return ""
     glyph = "||" if tool_policy.stops_you(profile_name) else ">>"
-    return f"{glyph} {profile_name} on"
+    return f"{glyph} {tool_policy.PROFILES[profile_name].label}"
 
 
 def tps_text(tps: float) -> str:

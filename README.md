@@ -1,47 +1,32 @@
 # LiteTUI
 
-## Agent-local CLI control
-
-A registered seat from this build can advertise an authenticated loopback
-JSONL endpoint using the existing GUI management dispatcher. Interactive and
-`--rpc` seats share these operations; existing stdio clients are unchanged.
-This code half adds the server and capability reader only. The corresponding
-LiteHarness CLI adapter and live attachment proof are separate work; do not
-assume the installed CLI exposes these verbs. No spawn, resume, replacement,
-or reparenting operation is added to this endpoint.
-
-The per-seat token is kept under the seat's data root in an owner-only file
-(0600 on POSIX, protected user-only DACL on Windows). Presence advertises only
-its path and runtime identity, never the token. If protection or ownership
-cannot be established, attachment is unavailable rather than unauthenticated.
-This is **OS-user-local control**, not protection from another process running
-as the same user. No remote listener, automatic replacement or authority
-reparenting is provided. A timeout after dispatch has an ambiguous outcome:
-inspect state and do not automatically retry a mutating command.
-
-`litetui --capabilities --backend B --model M` reads only LiteTUI's existing
-pinned Claude catalogue or Codex model cache (no app, network, refresh or model
-startup). Unknown offline capability fails loudly; Haiku does not support
-`high`. Connected capability requests use the backend's catalogue and refuse
-unknown models rather than guessing. There is no second CLI-owned model list.
-Model load/context and engine start use their existing backend owners and VRAM
-guards; local attachment does not bypass them. Unsupported remote load/context
-or non-NInfer engine operations are errors, not successful no-ops. Positive
-model/engine operations require separate runtime authorization and validation.
-
-A terminal chat client and agent harness for **local** LLMs. Textual TUI,
-streaming, tool use, vision, per-agent memory, and compaction.
-
-**Two engines, one seam** (`src/litetui/llm_backend.py`): [LM Studio](https://lmstudio.ai)'s
-desktop server, or LiteTUI's own `llama-server` from llama.cpp. Switch between
-them mid-conversation with `/backend` — the history survives.
-
-Originally built against `qwen3.8-27b` on an RTX 5090. LM Studio and llama.cpp run locally; the optional Codex OAuth backend sends inference requests to the hosted Codex service using subscription credentials.
+LiteTUI is a chat program that runs in your terminal. It talks to a model on your own PC or to a hosted one,
+and the model can read and write files, run commands and fetch web pages for you. A new profile asks you
+before it runs a command, changes or deletes a file, or sends anything off your PC.
 
 ```bash
-uv sync
-run.bat            # or: uv run --locked litetui
+pip install litetui
+litetui
 ```
+
+It needs Python 3.11 or newer, and one of these:
+
+- a model server on your PC: [LM Studio](https://lmstudio.ai),
+  [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) or Basalt, or
+- a provider: an API key or a sign-in (`/backend` lists them).
+
+At the first start it says it is starting, asks your name and the language to answer in, shows the model
+servers it found on this PC, then asks which model and how much context. With no server running it says so,
+with the links above, and offers to look again.
+
+Help: type `/help` in the program, or open an [issue](https://github.com/ahostbr/LiteTUI/issues).
+
+## LM Studio and llama.cpp
+
+Switch engines mid-conversation with `/backend`; the history survives. LM Studio and llama.cpp run
+locally; the optional Codex sign-in sends requests to the hosted Codex service using your subscription.
+
+From a clone of the source: `uv sync`, then `run.bat` (or `uv run --locked litetui`).
 
 Either engine will do. When both are detected, a one-time picker runs at first
 boot; `/backend` changes the answer later.
@@ -56,181 +41,6 @@ model switch cannot quietly fill 32 GB of VRAM. The router's model list is
 generated: LiteSuite's install dir, LM Studio's dirs, the HuggingFace cache and
 any custom roots, deduplicated, with voice and embedding GGUFs filtered out by
 the file's own `general.architecture` header rather than by guessing from names.
-
-## Seat-scoped MCP servers
-
-Use `litetui --mcp-servers none` for a scout/doc seat with no project MCP
-servers, or `--mcp-servers SOTS_MCP_CORE,VibeUE` for an exact named set.
-The default is `all`. This is invocation-only: it never rewrites `.mcp.json`
-or shared settings. Unknown selected names produce a startup warning rather
-than silently looking like an empty tool set. Native Codex receives process-local config overrides for
-project registrations; unrelated global Codex servers are outside this scope.
-
-Host-managed stdio servers start lazily by default. `/mcp` shows **not started
-(lazy)** until `tool_search` loads one of their tools or a tool is called.
-After the first real connection, names and schemas are cached in
-`.mcp-tool-cache/` under the data root, keyed by launch config and executable/
-argument-file timestamps. A cold or invalidated cache has no tool names yet:
-an unmatched keyword `tool_search` discovers enabled cold servers on demand,
-then answers from their live tools. This can start multiple cold servers once,
-since their tool keywords are unknowable until discovery. An exact server-name
-query or `select:mcp__server__tool` limits discovery to that server. Empty tool
-lists remain cold. Parallel first calls wait behind startup/maintenance rather
-than failing busy. HTTP servers retain their existing startup.
-`--mcp-start eager` restores eager host startup.
-
-Native Codex owns its direct MCP processes and fixed thread inventory; host
-lazy-start/cache does **not** defer those native registrations. Seat selection
-works there, but an included native server may still start at thread open.
-There is no automatic idle stop. Disconnect/reconnect are explicit lifecycle
-operations; no live project-server or RAM benchmark is implied by this feature.
-
-## llama.cpp speculative decoding (opt-in)
-
-In `/modelcfg` → **Load** → **Speculative decoding**, choose:
-
-- **Unset**: preserve existing draft-model settings and server defaults.
-- **Off** (`spec_type: "none"`): suppress all draft inputs, including a previously
-  saved external draft path. Clearing the selector is not the same as Off.
-- **External draft** (`draft-simple`): use an existing draft-model file.
-- **Embedded MTP** (`draft-mtp`): use the target GGUF's prediction heads, ignoring
-  any saved external draft path. Offered only when the installed binary supports
-  the mode/flags and discovery finds a positive integer
-  `<architecture>.nextn_predict_layers` in the model metadata—not its filename.
-
-MTP uses max/min/probability defaults **3 / 0 / 0** when tuning is blank; explicit
-values are preserved. Stored settings live in `llama_load_settings[model]`.
-Eligibility is rechecked at apply/load time using file-identity-cached metadata.
-INI regeneration validates the complete proposed preset before evicting resident
-models; an already-served target load validates only that target's profile.
-Applying load settings still
-restarts an owned router and reloads the selected model; it does not restore
-other residents. An adopted router's preset belongs to its owner and cannot be
-rewritten here. If another model's stale profile prevents the restart, the
-resident stays serving; the UI may already have saved the valid target profile.
-
-Speculation is never enabled automatically. Performance depends on the model,
-quantization and workload; enabling MTP is not a guaranteed speedup. No binary
-upgrade or model benchmark is performed by this setting.
-
-## Anthropic API key (paid, native Messages API)
-
-Select **Anthropic API key (paid)** with `/backend anthropic`. This is separate
-from `/backend claude` (the Claude Agent/OAuth integration below): LiteTUI owns
-the agent loop, tools, approvals, history and compaction. No Claude CLI or optional
-SDK installation is needed, and no OAuth credentials are read or changed.
-
-1. Create an API key in the [Claude Console](https://platform.claude.com/settings/keys).
-2. Open `/settings` → **Model** → **Anthropic API** and enter the key, or set
-   `ANTHROPIC_API_KEY` in the environment before launching LiteTUI. A saved key
-   takes precedence; clear it to use the environment. Saved keys are masked in the
-   UI and stored in this machine's `settings.json` (never in conversation snapshots)
-   as `dpapi:v1:…`: encrypted with Windows DPAPI (AES-256) to your Windows account,
-   so a copied `settings.json` is unreadable elsewhere. Any program running as you can
-   still decrypt it. A plaintext key saved by an older build is sealed on next launch.
-   The free-tier provider keys are sealed the same way. Off Windows keys are stored
-   as plaintext. Never paste a key into chat.
-3. For a key that is not scoped to a single workspace, also set **Anthropic workspace
-   ID** (or `ANTHROPIC_WORKSPACE_ID`). Workspace-scoped keys may leave this blank.
-4. Run `/backend anthropic`, then `/model` to select a model from the live API
-   catalog. Use `/reconnect` after changing credentials to refresh that catalog.
-   CLI startup is also supported: `litetui --backend anthropic`.
-
-This uses the documented [`POST /v1/messages`](https://platform.claude.com/docs/en/api/overview)
-endpoint at `https://api.anthropic.com`, API version `2026-10-21`, with API-key
-Bearer authentication (not the OAuth beta). Models and available effort levels
-come from [`GET /v1/models`](https://platform.claude.com/docs/en/api/models/list).
-`/think default` leaves model defaults intact; `/modelcfg` lists supported effort
-levels. Streaming text/thinking, images, tool calls/results, summaries and child
-completions use the native protocol, not the OpenAI compatibility endpoint.
-
-**API usage is billed separately from a Claude subscription.** Invalid keys,
-rate/spend limits, unavailable models and interrupted streams fail explicitly;
-requests do not switch to OAuth, another provider or another model. Sampling
-controls removed by this API version are disabled; reply token budgets still apply.
-
-## Claude Agent (experimental native backend)
-
-Install the optional, pinned runtime while LiteTUI is closed:
-
-```powershell
-uv sync --locked --extra claude
-claude auth login
-uv run --locked --extra claude litetui --backend claude
-```
-
-Or select `/backend claude` in an installed session. Authentication is delegated
-entirely to the official SDK/CLI, matching LiteSuite's ClaudeAdapter: LiteTUI does
-not read/copy login tokens or implement OAuth. The tested pair is Python Agent
-SDK **0.2.159** and bundled CLI **2.1.281**. An explicit `claude_executable` setting
-must report that tested CLI version; reconnect after changing it. Other backends
-need no Claude extra. Anthropic's permission requirements for offering subscription
-login in third-party products remain a separate distribution gate; a local smoke
-test is not distribution approval.
-
-**Claude owns its agent loop, tools and native context; LiteTUI owns compaction.**
-LiteTUI renders text/thinking and native activity, persists session references and
-input delivery, and supplies guarded host services through in-process MCP.
-Native calls pass mandatory `PreToolUse` policy checks; host calls pass the existing
-LiteTUI dispatcher. Questions and approvals work in TUI and JSONL RPC.
-
-- `/claude status`: native identity and pending delivery states (not prompt content).
-- `/claude new`: fresh independent segment; old native history and held inputs stay saved.
-- `/claude continue`: explicitly continue unsent prepared inputs after restart.
-- `/claude resolve`: explicitly resolve uncertain deliveries **without replaying them**.
-  Inspect their effects/history first; this is not rollback.
-- Returning to Claude resumes the selected Claude segment. Other-provider history
-  is **not** imported. Busy prompts are durably queued for their original segment.
-
-LiteTUI reads Claude's effective session window before sending, rather than treating
-all model IDs as 1M or using another model's cumulative usage. It pauses native tool
-turns at the configured auto-compaction threshold, drains the interrupted turn,
-summarises, and admits one continuation in the fresh session. Existing local-backend
-tool-loop pauses also resume once. User stop, newer input, and changed owners win;
-failed or uncertain turns are never automatically replayed. This interrupted-turn
-recovery does not enable the optional `wake_after_compact` preference: ordinary
-manual compaction still follows that preference.
-
-A failed window measurement holds the input unsent and keeps the session alive;
-`/claude continue` retries once the metadata service recovers. A preflight-held,
-non-RPC input remains prepared if summarising fails. On success, its original
-content, profile and source become a fresh prepared input, recoverable through
-`/claude continue` even if the automatic continuation is cancelled. Already delivered
-work receives a resume instruction, not a replay of the original prompt or tools.
-An RPC input with an `operation_id` is not transferred between sessions: when already
-above threshold, inspect `/claude status`, run `/claude new`, then resend as a **new**
-RPC operation ID. The old held input remains saved without replay; `/claude continue`
-cannot shrink that full session. A session already beyond its hard limit may also
-refuse the summary request; no success or automatic recovery is claimed in that case.
-
-Native agents/background launches, image attachments, host goal-loop followups,
-legacy subagent/summary calls, raw native slash passthrough and
-local loading/context/sampling controls are not enabled. Unsupported calls are
-refused rather than sent through an OpenAI fallback. Unknown context/usage remains
-unknown; cumulative cost is not described as per-turn cost.
-
-Initial configuration is controlled: user/project/local settings, external MCP,
-skills and Chrome integration are not automatically loaded. Native prompt preset
-plus a small LiteTUI append replaces the local-backend system prompt. Changes to
-tool inventory or session-creation prompt/configuration require a new session.
-The SDK retains its own session files; LiteTUI's companion `claude_ledger.json`
-tracks selected segments and prepared/submitted/terminal/uncertain deliveries.
-String-query delivery does not currently supply a stable native user-message UUID;
-LiteTUI does not fabricate provider acknowledgment. In-flight deliveries become
-uncertain after restart and are never automatically replayed. Native activity
-cards are saved at turn settlement; a mid-turn crash can lose those display cards,
-not the SDK's authoritative history. There is no old-segment picker or rollback.
-
-Live probes are **opt-in**, not default tests: `e2e/claude_contract_probe.py`
-(isolated offline controls; `--with-query` uses no credentials and an unreachable
-endpoint), `e2e/claude_live_probe.py`, and `LITETUI_CLAUDE_LIVE=1` for
-`e2e/claude_tui_smoke.py`, `e2e/claude_rpc_smoke.py`,
-`e2e/claude_negative_probe.py`, `e2e/claude_timeout_probe.py`, and
-`e2e/claude_restart_probe.py`. The restart probe uses two real OS processes and
-checks native identity, context continuity, foreign-history isolation, and owned
-child-process cleanup. It does not run inference on a second provider.
-Evidence and remaining release gates are in
-`artifacts/claude-implementation-progress.md`.
 
 ## What it does
 
@@ -499,6 +309,207 @@ That instance gets its own `settings.json`, `.agents/`, tasks and jobs — and,
 being a separate data root, no shared anything. `LITETUI_SEAT_NAME` names the
 default agent; `LITETUI_MODEL`, `LITETUI_THINKING` and `LITETUI_BACKEND` seed a
 new agent home and do not change a saved one.
+
+## Anthropic API key (paid, native Messages API)
+
+Select **Anthropic API key (paid)** with `/backend anthropic`. This is separate
+from `/backend claude` (the Claude Agent/OAuth integration below): LiteTUI owns
+the agent loop, tools, approvals, history and compaction. No Claude CLI or optional
+SDK installation is needed, and no OAuth credentials are read or changed.
+
+1. Create an API key in the [Claude Console](https://platform.claude.com/settings/keys).
+2. Open `/settings` → **Model** → **Anthropic API** and enter the key, or set
+   `ANTHROPIC_API_KEY` in the environment before launching LiteTUI. A saved key
+   takes precedence; clear it to use the environment. Saved keys are masked in the
+   UI and stored in this machine's `settings.json` (never in conversation snapshots)
+   as `dpapi:v1:…`: encrypted with Windows DPAPI (AES-256) to your Windows account,
+   so a copied `settings.json` is unreadable elsewhere. Any program running as you can
+   still decrypt it. A plaintext key saved by an older build is sealed on next launch.
+   The free-tier provider keys are sealed the same way. Off Windows keys are stored
+   as plaintext. Never paste a key into chat.
+3. For a key that is not scoped to a single workspace, also set **Anthropic workspace
+   ID** (or `ANTHROPIC_WORKSPACE_ID`). Workspace-scoped keys may leave this blank.
+4. Run `/backend anthropic`, then `/model` to select a model from the live API
+   catalog. Use `/reconnect` after changing credentials to refresh that catalog.
+   CLI startup is also supported: `litetui --backend anthropic`.
+
+This uses the documented [`POST /v1/messages`](https://platform.claude.com/docs/en/api/overview)
+endpoint at `https://api.anthropic.com`, API version `2026-10-21`, with API-key
+Bearer authentication (not the OAuth beta). Models and available effort levels
+come from [`GET /v1/models`](https://platform.claude.com/docs/en/api/models/list).
+`/think default` leaves model defaults intact; `/modelcfg` lists supported effort
+levels. Streaming text/thinking, images, tool calls/results, summaries and child
+completions use the native protocol, not the OpenAI compatibility endpoint.
+
+**API usage is billed separately from a Claude subscription.** Invalid keys,
+rate/spend limits, unavailable models and interrupted streams fail explicitly;
+requests do not switch to OAuth, another provider or another model. Sampling
+controls removed by this API version are disabled; reply token budgets still apply.
+
+## Claude Agent (experimental native backend)
+
+Install the optional, pinned runtime while LiteTUI is closed:
+
+```powershell
+uv sync --locked --extra claude
+claude auth login
+uv run --locked --extra claude litetui --backend claude
+```
+
+Or select `/backend claude` in an installed session. Authentication is delegated
+entirely to the official SDK/CLI, matching LiteSuite's ClaudeAdapter: LiteTUI does
+not read/copy login tokens or implement OAuth. The tested pair is Python Agent
+SDK **0.2.159** and bundled CLI **2.1.281**. An explicit `claude_executable` setting
+must report that tested CLI version; reconnect after changing it. Other backends
+need no Claude extra. Anthropic's permission requirements for offering subscription
+login in third-party products remain a separate distribution gate; a local smoke
+test is not distribution approval.
+
+**Claude owns its agent loop, tools and native context; LiteTUI owns compaction.**
+LiteTUI renders text/thinking and native activity, persists session references and
+input delivery, and supplies guarded host services through in-process MCP.
+Native calls pass mandatory `PreToolUse` policy checks; host calls pass the existing
+LiteTUI dispatcher. Questions and approvals work in TUI and JSONL RPC.
+
+- `/claude status`: native identity and pending delivery states (not prompt content).
+- `/claude new`: fresh independent segment; old native history and held inputs stay saved.
+- `/claude continue`: explicitly continue unsent prepared inputs after restart.
+- `/claude resolve`: explicitly resolve uncertain deliveries **without replaying them**.
+  Inspect their effects/history first; this is not rollback.
+- Returning to Claude resumes the selected Claude segment. Other-provider history
+  is **not** imported. Busy prompts are durably queued for their original segment.
+
+LiteTUI reads Claude's effective session window before sending, rather than treating
+all model IDs as 1M or using another model's cumulative usage. It pauses native tool
+turns at the configured auto-compaction threshold, drains the interrupted turn,
+summarises, and admits one continuation in the fresh session. Existing local-backend
+tool-loop pauses also resume once. User stop, newer input, and changed owners win;
+failed or uncertain turns are never automatically replayed. This interrupted-turn
+recovery does not enable the optional `wake_after_compact` preference: ordinary
+manual compaction still follows that preference.
+
+A failed window measurement holds the input unsent and keeps the session alive;
+`/claude continue` retries once the metadata service recovers. A preflight-held,
+non-RPC input remains prepared if summarising fails. On success, its original
+content, profile and source become a fresh prepared input, recoverable through
+`/claude continue` even if the automatic continuation is cancelled. Already delivered
+work receives a resume instruction, not a replay of the original prompt or tools.
+An RPC input with an `operation_id` is not transferred between sessions: when already
+above threshold, inspect `/claude status`, run `/claude new`, then resend as a **new**
+RPC operation ID. The old held input remains saved without replay; `/claude continue`
+cannot shrink that full session. A session already beyond its hard limit may also
+refuse the summary request; no success or automatic recovery is claimed in that case.
+
+Native agents/background launches, image attachments, host goal-loop followups,
+legacy subagent/summary calls, raw native slash passthrough and
+local loading/context/sampling controls are not enabled. Unsupported calls are
+refused rather than sent through an OpenAI fallback. Unknown context/usage remains
+unknown; cumulative cost is not described as per-turn cost.
+
+Initial configuration is controlled: user/project/local settings, external MCP,
+skills and Chrome integration are not automatically loaded. Native prompt preset
+plus a small LiteTUI append replaces the local-backend system prompt. Changes to
+tool inventory or session-creation prompt/configuration require a new session.
+The SDK retains its own session files; LiteTUI's companion `claude_ledger.json`
+tracks selected segments and prepared/submitted/terminal/uncertain deliveries.
+String-query delivery does not currently supply a stable native user-message UUID;
+LiteTUI does not fabricate provider acknowledgment. In-flight deliveries become
+uncertain after restart and are never automatically replayed. Native activity
+cards are saved at turn settlement; a mid-turn crash can lose those display cards,
+not the SDK's authoritative history. There is no old-segment picker or rollback.
+
+Live probes are **opt-in**, not default tests: `e2e/claude_contract_probe.py`
+(isolated offline controls; `--with-query` uses no credentials and an unreachable
+endpoint), `e2e/claude_live_probe.py`, and `LITETUI_CLAUDE_LIVE=1` for
+`e2e/claude_tui_smoke.py`, `e2e/claude_rpc_smoke.py`,
+`e2e/claude_negative_probe.py`, `e2e/claude_timeout_probe.py`, and
+`e2e/claude_restart_probe.py`. The restart probe uses two real OS processes and
+checks native identity, context continuity, foreign-history isolation, and owned
+child-process cleanup. It does not run inference on a second provider.
+Evidence and remaining release gates are in
+`artifacts/claude-implementation-progress.md`.
+
+## llama.cpp speculative decoding (opt-in)
+
+In `/modelcfg` → **Load** → **Speculative decoding**, choose:
+
+- **Unset**: preserve existing draft-model settings and server defaults.
+- **Off** (`spec_type: "none"`): suppress all draft inputs, including a previously
+  saved external draft path. Clearing the selector is not the same as Off.
+- **External draft** (`draft-simple`): use an existing draft-model file.
+- **Embedded MTP** (`draft-mtp`): use the target GGUF's prediction heads, ignoring
+  any saved external draft path. Offered only when the installed binary supports
+  the mode/flags and discovery finds a positive integer
+  `<architecture>.nextn_predict_layers` in the model metadata—not its filename.
+
+MTP uses max/min/probability defaults **3 / 0 / 0** when tuning is blank; explicit
+values are preserved. Stored settings live in `llama_load_settings[model]`.
+Eligibility is rechecked at apply/load time using file-identity-cached metadata.
+INI regeneration validates the complete proposed preset before evicting resident
+models; an already-served target load validates only that target's profile.
+Applying load settings still
+restarts an owned router and reloads the selected model; it does not restore
+other residents. An adopted router's preset belongs to its owner and cannot be
+rewritten here. If another model's stale profile prevents the restart, the
+resident stays serving; the UI may already have saved the valid target profile.
+
+Speculation is never enabled automatically. Performance depends on the model,
+quantization and workload; enabling MTP is not a guaranteed speedup. No binary
+upgrade or model benchmark is performed by this setting.
+
+## Agent-local CLI control
+
+A registered seat from this build can advertise an authenticated loopback
+JSONL endpoint using the existing GUI management dispatcher. Interactive and
+`--rpc` seats share these operations; existing stdio clients are unchanged.
+The endpoint cannot spawn, resume, replace or reparent a seat.
+
+The per-seat token is kept under the seat's data root in an owner-only file
+(0600 on POSIX, protected user-only DACL on Windows). Presence advertises only
+its path and runtime identity, never the token. If protection or ownership
+cannot be established, attachment is unavailable rather than unauthenticated.
+This is **OS-user-local control**, not protection from another process running
+as the same user. No remote listener, automatic replacement or authority
+reparenting is provided. A timeout after dispatch has an ambiguous outcome:
+inspect state and do not automatically retry a mutating command.
+
+`litetui --capabilities --backend B --model M` reads only LiteTUI's existing
+pinned Claude catalogue or Codex model cache (no app, network, refresh or model
+startup). Unknown offline capability fails loudly; Haiku does not support
+`high`. Connected capability requests use the backend's catalogue and refuse
+unknown models rather than guessing. There is no second CLI-owned model list.
+Model load/context and engine start use their existing backend owners and VRAM
+guards; local attachment does not bypass them. Unsupported remote load/context
+or non-NInfer engine operations are errors, not successful no-ops. Positive
+model/engine operations require separate runtime authorization and validation.
+
+## Seat-scoped MCP servers
+
+Use `litetui --mcp-servers none` for a scout/doc seat with no project MCP
+servers, or `--mcp-servers SOTS_MCP_CORE,VibeUE` for an exact named set.
+The default is `all`. This is invocation-only: it never rewrites `.mcp.json`
+or shared settings. Unknown selected names produce a startup warning rather
+than silently looking like an empty tool set. Native Codex receives process-local config overrides for
+project registrations; unrelated global Codex servers are outside this scope.
+
+Host-managed stdio servers start lazily by default. `/mcp` shows **not started
+(lazy)** until `tool_search` loads one of their tools or a tool is called.
+After the first real connection, names and schemas are cached in
+`.mcp-tool-cache/` under the data root, keyed by launch config and executable/
+argument-file timestamps. A cold or invalidated cache has no tool names yet:
+an unmatched keyword `tool_search` discovers enabled cold servers on demand,
+then answers from their live tools. This can start multiple cold servers once,
+since their tool keywords are unknowable until discovery. An exact server-name
+query or `select:mcp__server__tool` limits discovery to that server. Empty tool
+lists remain cold. Parallel first calls wait behind startup/maintenance rather
+than failing busy. HTTP servers retain their existing startup.
+`--mcp-start eager` restores eager host startup.
+
+Native Codex owns its direct MCP processes and fixed thread inventory; host
+lazy-start/cache does **not** defer those native registrations. Seat selection
+works there, but an included native server may still start at thread open.
+There is no automatic idle stop. Disconnect/reconnect are explicit lifecycle
+operations; no live project-server or RAM benchmark is implied by this feature.
 
 ## Launching backends from a terminal or another agent
 

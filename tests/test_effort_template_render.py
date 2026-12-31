@@ -5,7 +5,7 @@ number, and assert the line 'Thinking effort level: 0.2' / '0.1' / '0.9'".
 
 jinja2 is not in the app's .venv (adding it is a download), so this file skips there and is run with
 the system interpreter, which has it:
-    C:/Users/Ryan/AppData/Local/Programs/Python/Python311/python.exe -m pytest --noconftest
+    python -m pytest --noconftest
         tests/test_effort_template_render.py
 It imports nothing from litetui: the values below are what tests/test_effort_wire_capture.py
 captured LiteTUI sending, and each is rendered through the real template file.

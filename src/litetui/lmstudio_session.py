@@ -8,6 +8,15 @@ from threading import RLock, Event, Thread
 _SDK_CONTROL_LOCK = RLock()
 
 
+class ReloadFailed(Exception):
+    """The bigger load failed after the model was unloaded; `back` says whether the old one is loaded again."""
+
+    def __init__(self, old_size, back):
+        super().__init__(f'reload failed (old size {old_size}, restored={back})')
+        self.old_size = old_size
+        self.back = back
+
+
 class LMStudioSession:
     def __init__(self, host, *, timeout):
         import lmstudio
@@ -36,7 +45,30 @@ class LMStudioSession:
 
     def load(self, key, *, config=None):
         with self._operation() as client:
-            client.llm.model(key, config=config)
+            want = (config or {}).get('contextLength')
+            old = None
+            if want:
+                # .model() hands back a loaded model as it is, whatever config it is given, so a
+                # model loaded too small is unloaded first. Its other load settings (how much of it
+                # is on the card among them) go into the new load.
+                for model in client.list_loaded_models():
+                    if model.identifier == key:
+                        size = model.get_context_length()
+                        if size < want:
+                            old = {**model.get_load_config().to_dict(), 'contextLength': size}
+                            config = {**old, **config}
+                            model.unload()
+                        break
+            try:
+                client.llm.model(key, config=config)
+            except Exception as failed:
+                if old is None:
+                    raise
+                try:  # nobody is left without the model they had
+                    client.llm.model(key, config=old)
+                except Exception:
+                    raise ReloadFailed(old['contextLength'], False) from failed
+                raise ReloadFailed(old['contextLength'], True) from failed
 
     def unload(self, key):
         with self._operation() as client:

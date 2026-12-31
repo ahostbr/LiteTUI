@@ -23,6 +23,20 @@ class SettingFieldSpec:
     scope: SettingScope
     keywords: tuple[str, ...] = ()
     description: str = ""
+    #: "folder" or "file": the field holds a path and every screen offers the system's dialog beside it.
+    path: str = ""
+
+
+#: Every setting a person can type a path into.
+PATH_FIELDS = {
+    "claude_executable": "file", "llama_executable": "file", "llama_models_dirs": "folder",
+    "slot_persist_dir": "folder", "ninfer_executable": "file", "ninfer_artifact": "file",
+    "strata_root": "folder", "strata_config": "file", "xolotl_root": "folder", "xolotl_config": "file",
+    "basalt_config": "file", "basalt_packs_dir": "folder", "basalt_root": "folder", "skill_roots": "folder",
+    "strata_slot_save_path": "folder", "strata_pack": "folder", "strata_mtp": "folder",
+    "strata_expert_profile": "file", "strata_native": "file", "strata_ple_gguf": "file",
+    "strata_embd_gguf": "file", "strata_native_head_gguf": "file",
+}
 
 
 @dataclass(frozen=True)
@@ -58,7 +72,7 @@ class SettingSearchHit:
 # The technical name stays in SettingFieldSpec.name for search and support.
 FIELD_LABELS = {
     "backend": "How to run your model", "default_model": "Your usual model",
-    "pin_default_model": "Keep the usual model selected", "default_context_length": "Conversation memory size",
+    "pin_default_model": "New windows always start with your usual model", "default_context_length": "Conversation memory size",
     "backend_chosen": "Remember the engine choice", "codex_native_engine": "Use Codex's own agent loop",
     "thinking_level": "How deeply to think", "show_thinking": "Show thinking as it happens",
     "show_stop_line": "Show when a reply finishes", "show_stop_time": "Show when a reply finished",
@@ -109,8 +123,8 @@ FIELD_DESCRIPTIONS = {
     "subagent_route": "One child backend and exact model shared by all instances; conversation overrides win. Follow parent clears the global route.",
     "subagent_route_override": "Conversation child route: inherit the global route, follow the parent, or select a backend and model. Clear the legacy subagent model to inherit.",
     "allow_local_subagents": "Expert only: local children can exhaust GPU memory. Never loads models; requires the sole resident model and nothing loading. LM Studio remains unsupported until its usage/lease protocol lands.",
-    "default_model": "The model selected when a conversation connects to its engine.",
-    "pin_default_model": "Always switch back to your usual model on connect; off only picks it when none is loaded.",
+    "default_model": "Used when the switch beside it is on: new windows always start with this model.",
+    "pin_default_model": "Off: a new window starts with what was used last.",
     "default_context_length": "Tokens loaded for the context window; a larger window can cost VRAM and speed.",
     "lm_host": "The address and port where LiteTUI reaches LM Studio.",
     "lmstudio_graded_thinking_models": "Exact LM Studio model IDs allowed graded reasoning levels instead of on/off.",
@@ -309,6 +323,7 @@ def _fields(
             scope=scope,
             keywords=keywords.get(name, ()),
             description=_field_description(name),
+            path=PATH_FIELDS.get(name, ""),
         )
         for name in names
     )

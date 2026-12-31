@@ -6,11 +6,12 @@ real, but connect/context effects are disabled: no model or server is launched.
 import json
 import uuid
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from _owned_seat import owned_app
-from litetui import convo_settings, paths, settings_runtime
+from litetui import convo_settings, paths, settings_export, settings_runtime
 from litetui import settings as st
 from litetui.plugins import model_switch
 from litetui.settings_service import SettingsService
@@ -115,7 +116,7 @@ def test_backend_default_requires_explicit_opt_in(monkeypatch, arg):
     assert a.backend.name == "llamacpp"
     assert saved()["backend"] == "llamacpp"
     assert saved()["backend_chosen"] is True
-    assert saved()["default_model"] == "alpha"
+    assert saved()["default_model"] is None  # alpha names nothing on llama.cpp
     assert saved()["temperature"] == .4
     assert convo_settings.path_for(b.convo_dir).read_bytes() == b_before
     assert b.backend.name == "lmstudio"
@@ -142,6 +143,80 @@ def test_explicit_defaults_do_not_copy_environment_or_other_conversation_setting
     settings_runtime.save_selection_defaults(backend="ninfer", default_model="new")
     assert (saved()["backend"], saved()["default_model"]) == ("ninfer", "new")
     assert saved()["temperature"] == .4
+
+
+@pytest.mark.parametrize("changes, expected", [
+    ({"backend": "basalt"}, None),
+    ({"backend": "basalt", "default_model": "local"}, "local"),
+    ({"backend": "basalt", "default_model": "gpt"}, "gpt"),
+    ({"backend": "codex"}, "gpt"),
+    ({"theme_name": "ash"}, "gpt"),
+])
+def test_global_save_clears_model_only_on_unnamed_backend_change(monkeypatch, changes, expected):
+    monkeypatch.delenv("LITETUI_BACKEND", raising=False)
+    monkeypatch.delenv("LITETUI_MODEL", raising=False)
+    st.save(st.Settings(backend="codex", default_model="gpt"))
+    settings_runtime.save_selection_defaults(**{k: v for k, v in changes.items() if k != "theme_name"})
+    if "theme_name" in changes:
+        s = st.load()
+        s.theme_name = changes["theme_name"]
+        st.save(s)
+    assert saved()["default_model"] == expected
+    assert st.load().default_model == expected
+
+
+def test_loaded_settings_save_clears_model_on_backend_change(monkeypatch):
+    monkeypatch.delenv("LITETUI_BACKEND", raising=False)
+    monkeypatch.delenv("LITETUI_MODEL", raising=False)
+    st.save(st.Settings(backend="codex", default_model="gpt"))
+    s = st.load()
+    s.backend = "basalt"
+    st.save(s)
+    assert (saved()["backend"], saved()["default_model"]) == ("basalt", None)
+
+
+def test_save_of_backend_already_on_disk_keeps_the_model_saved_with_it(monkeypatch):
+    monkeypatch.delenv("LITETUI_BACKEND", raising=False)
+    monkeypatch.delenv("LITETUI_MODEL", raising=False)
+    st.save(st.Settings(backend="codex", default_model="gpt"))
+    stale = st.load()
+    settings_runtime.save_selection_defaults(backend="basalt", default_model="local")
+    stale.backend = "basalt"
+    st.save(stale)
+    assert saved()["default_model"] == "local"
+
+
+def test_settings_export_keeps_a_named_model_that_did_not_change(monkeypatch):
+    monkeypatch.delenv("LITETUI_BACKEND", raising=False)
+    monkeypatch.delenv("LITETUI_MODEL", raising=False)
+    st.save(st.Settings(backend="codex", default_model="same"))
+    settings_export.set_settings({"backend": "basalt", "default_model": "same"})
+    assert saved()["default_model"] == "same"
+    settings_export.set_settings({"backend": "lmstudio"})
+    assert saved()["default_model"] is None
+
+
+@pytest.mark.parametrize("passes_old", [False, True])
+@pytest.mark.parametrize("named, expected", [({}, None), ({"default_model": "local"}, "local")])
+def test_replaced_candidate_without_conversation_keeps_the_rule(monkeypatch, passes_old, named, expected):
+    monkeypatch.delenv("LITETUI_BACKEND", raising=False)
+    monkeypatch.delenv("LITETUI_MODEL", raising=False)
+    st.save(st.Settings(backend="codex", default_model="gpt"))
+    a = SimpleNamespace(convo_dir=None, settings=st.load())
+
+    def persist(**changes):
+        old, candidate = a.settings, replace(a.settings, **changes)
+        if passes_old:  # _on_settings_saved adopts the candidate before persisting it
+            a.settings = candidate
+        settings_runtime.persist_or_raise(a, candidate, baseline=old if passes_old else None)
+        a.settings = candidate
+
+    persist(backend="basalt", **named)
+    assert (saved()["backend"], saved()["default_model"]) == ("basalt", expected)
+    # The next copy still knows what the file said: another seat's edit survives it.
+    settings_runtime.save_selection_defaults(default_model="other")
+    persist(theme_name="ash")
+    assert (saved()["default_model"], saved()["theme_name"]) == ("other", "ash")
 
 
 @pytest.mark.parametrize("pin", [False, True])

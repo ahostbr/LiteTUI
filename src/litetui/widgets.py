@@ -1484,7 +1484,7 @@ class ContextFooter(Footer):
             yield status
             yield Static("^G view · ^B select · ^E open", classes="compact-footer-hints")
         with Horizontal(classes="footer-second-row"):
-            permission = Static("", classes="permission-label")
+            permission = PermissionLabel("", classes="permission-label")
             if hasattr(app, "permission_label_text"):
                 permission.content = app.permission_label_text
             yield permission
@@ -1496,6 +1496,22 @@ class ContextFooter(Footer):
             with Horizontal(classes="footer-hints"):
                 yield from super().compose()
             yield FooterVersion(self.VERSION_TEXT)
+
+
+class PermissionLabel(Static):
+    """The level and plan line. A click on the level's words changes it, as Shift+Tab does."""
+
+    def on_click(self, event) -> None:
+        from litetui.textfmt import profile_text
+
+        at = event.get_content_offset(self)
+        level = profile_text(getattr(self.app, "_active_tool_profile", None))
+        if at is None or not level:
+            return
+        start = self.app.permission_label_text.plain.find(level)
+        if 0 <= start <= at.x < start + len(level):
+            event.stop()
+            self.app.action_cycle_tool_profile(source="footer click")
 
 
 class FooterVersion(Static):

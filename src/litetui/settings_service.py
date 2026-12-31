@@ -134,6 +134,8 @@ class SettingsService:
         global_raw, global_rev = _read(paths['global'])
         convo, convo_rev = _read(paths['conversation'])
         saved = st.Settings()
+        if global_rev == 'absent':
+            saved.tool_policy_profile = st.new_profile_level(paths['global']) or saved.tool_policy_profile
         for key, value in global_raw.items():
             if key in SETTING_SPECS:
                 setattr(saved, key, st._coerce(key, value, getattr(saved, key)))
@@ -295,6 +297,9 @@ class SettingsService:
                             keys = tuple(key for key in keys if key not in authoritative)
                     else:
                         from litetui.secret_at_rest import to_disk
+                        if revision == 'absent' and st.new_profile_level(path):
+                            raw['tool_policy_profile'] = st.new_profile_level(path)
+                            raw['plain_start'] = True
                         raw.update({c.key: to_disk(c.key, deepcopy(c.value)) for c in patch})
                         if 'tool_auto_background_s' in raw:
                             raw[st.AUTO_BG_MARK] = True

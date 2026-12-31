@@ -85,6 +85,8 @@ def _field(spec, saved: dict, effective: dict, defaults: dict) -> dict:
         "default": defaults.get(name),
         "applies": SETTING_SPECS[name].apply_timing if name in SETTING_SPECS else "next_turn",
     }
+    if spec.path:
+        row["path"] = spec.path  # "folder" or "file": draw the dialog button beside it
     if is_sensitive(name):
         row.update(sensitive=True, set=bool(effective.get(name)), value=None, saved=None)
     else:
@@ -168,6 +170,8 @@ def set_settings(patch: dict) -> dict:
     checked = {name: _check(name, value) for name, value in patch.items()}
     for name, value in checked.items():
         setattr(s, name, value)
+    if "default_model" in checked:
+        s._baseline.pop("default_model", None)  # named with a backend switch: keep it
     from litetui import strata_options
     if any(name.startswith(strata_options.PREFIX) for name in checked):
         strata_options.validate(s)

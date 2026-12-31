@@ -10,6 +10,8 @@ import json
 import warnings
 from pathlib import Path
 
+from litetui import paths
+
 PROJECT_SERVERS = ("SOTS_MCP_CORE", "SOTS_BPGEN", "VibeUE")
 
 
@@ -47,7 +49,7 @@ def _servers(path: Path) -> dict | None:
             raise TypeError("mcpServers must be an object")
         return servers
     except (OSError, ValueError, TypeError, AttributeError) as exc:
-        warnings.warn(f"{path}: cannot load project MCP config; SOTS disabled ({exc})",
+        warnings.warn(f"{path}: cannot load project MCP config; project tools are off ({exc})",
                       RuntimeWarning, stacklevel=2)
         return None
 
@@ -68,14 +70,19 @@ def _toml(value) -> str:
 
 def config_overrides(cwd: Path, seat_servers: frozenset[str] | None = None) -> tuple[str, ...]:
     from litetui.mcp_seat import selected, warn_unknown
+    # PROJECT_SERVERS belong to the project LiteTUI is developed beside: an installed copy has none of its own
+    # to switch, and says nothing.
+    ours = PROJECT_SERVERS if paths.CHECKOUT else ()
+    if not ours and seat_servers is None:
+        return ()
     path = project_config(cwd)
     if path is None:
         warn_unknown(seat_servers, ())
-        return tuple(f"mcp_servers.{name}.enabled=false" for name in PROJECT_SERVERS)
+        return tuple(f"mcp_servers.{name}.enabled=false" for name in ours)
     servers = _servers(path) or {}
     warn_unknown(seat_servers, servers)
     overrides = []
-    names = dict.fromkeys((*PROJECT_SERVERS, *(servers if seat_servers is not None else ())))
+    names = dict.fromkeys((*ours, *(servers if seat_servers is not None else ())))
     for name in names:
         if name not in servers or not selected(name, seat_servers):
             overrides.append(f"mcp_servers.{name}.enabled=false")

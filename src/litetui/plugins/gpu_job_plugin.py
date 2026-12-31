@@ -245,7 +245,7 @@ def _door_one_already_asks(app) -> bool:
     does not force a confirm there), so run()'s enriched door is the only
     question."""
     profile = getattr(app, "_active_tool_profile", None) or tool_policy.STRICT
-    return profile == tool_policy.STRICT
+    return profile in (tool_policy.ASK, tool_policy.STRICT)
 
 
 def _ask_in_worker(app, preview: dict) -> str | None:

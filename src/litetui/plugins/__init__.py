@@ -310,6 +310,8 @@ class PluginRegistry:
         #: available after the first request. Withheld counts as DEFERRED (searchable, dispatchable) until activated.
         #: Owned by tool_advert.ToolAdvert, empty unless the backend keeps a prefix cache.
         self.withheld: set[str] = set()
+        #: A short first request offers only these, and what was loaded since (litetui.plain_start).
+        self.only: frozenset[str] | None = None
         #: Distinct names activated since ToolAdvert last reset, in first-activation order: the order activated tools are
         #: appended to a frozen advertisement.
         self.activations: list[str] = []
@@ -404,6 +406,8 @@ class PluginRegistry:
             return True
         if name in self.activated:
             return False
+        if self.only is not None:
+            return name not in self.only
         if dynamic:
             return self.defer_dynamic
         return name in self.deferred_static and not self.static_resident() and name not in self.resident_names()

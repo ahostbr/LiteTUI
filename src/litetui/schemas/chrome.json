@@ -17,6 +17,7 @@
             "write_text",
             "scroll",
             "shot",
+            "close_tab",
             "start",
             "stop",
             "status"

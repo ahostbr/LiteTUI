@@ -13,7 +13,7 @@ look, and one index that helps but can lie.
 ## Where skills live
 
 1. **User skills** — `%USERPROFILE%\.claude\skills\<name>\SKILL.md`
-   (ls-arch, handoff, sandbox-this, pitborn-doctrine, sentinel, ...).
+   (one folder per skill).
    Most are folders, but a few are bare `.md` files (e.g.
    `rebuild-release.md`) — read those directly.
 
@@ -22,10 +22,10 @@ look, and one index that helps but can lie.
    e.g. `liteharness\liteharness\1.0.14\skills\ls-youtube-transcript`.
    The cache keeps **every** version a plugin has shipped.
 
-3. **Description index** — `%USERPROFILE%\.claude\skill-descriptions.md`
+3. **Description index**, if there is one — `%USERPROFILE%\.claude\skill-descriptions.md`
    a generated list of every skill's description string. Good for the
-   "which skill handles X?" question. It is a snapshot (generated
-   2026-03-07), so trust the folders when they disagree.
+   "which skill handles X?" question. It is a snapshot, so trust the
+   folders when they disagree.
 
 ## Find a skill
 

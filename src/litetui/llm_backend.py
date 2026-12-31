@@ -77,6 +77,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -1003,6 +1004,10 @@ class _VramGate:
     #: callee covers them with no list of callers to maintain.
     on_load_settings = None
 
+    def load_size_mib(self, key: str) -> int | None:
+        """What loading `key` needs on the card, from its file; None when this engine cannot say."""
+        return None
+
     def set_settings(self, settings) -> None:
         """Re-point the captured Settings object at the App's current one.
 
@@ -1590,6 +1595,20 @@ class LlamaCppBackend(_VramGate):
             loaded=True,
             modalities=tuple(modalities),
         )]
+
+    def load_size_mib(self, key: str) -> int | None:
+        try:
+            path = _model_path_from_args(self._server_models().get(key) or {})
+            if not path:
+                path = next((row.path for row in scan_models(self._settings) if row.key == key), None)
+            if not path:
+                return None
+            first = Path(path)
+            split = re.match(r"(.*)-00001-of-(\d{5})$", first.stem)
+            files = first.parent.glob(f"{split[1]}-*-of-{split[2]}.gguf") if split else [first]
+            return sum(f.stat().st_size for f in files) // 2**20 or None
+        except Exception:  # noqa: BLE001 - a size nobody can read is "unknown", never a refusal
+            return None
 
     async def model_info(self, key: str):
         return await asyncio.to_thread(self._model_info_sync, key)
@@ -2212,8 +2231,13 @@ class LMStudioBackend(_VramGate):
             lms.load(key, config=config)
         except Exception as e:
             runtime_log.record_error(
-                "lmstudio.load_failed", detail=f"load of {key!r} at {self._host} — {e}",
+                "lmstudio.load_failed", detail=f"load of {key!r} at {self._host} — {e.__cause__ or e}",
                 site="llm_backend")
+            from litetui.lmstudio_session import ReloadFailed
+            if isinstance(e, ReloadFailed):
+                then = (f"it is loaded again at {e.old_size:,}." if e.back
+                        else "it did not load again either, so load it in LM Studio.")
+                raise BackendError(f"LM Studio could not load {key!r} at {ctx:,} tokens; {then}") from e
             raise BackendError(f"could not load {key!r} in LM Studio — try again in a moment.") from e
 
     async def unload(self, key: str) -> None:

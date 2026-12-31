@@ -14,6 +14,7 @@ def test_record_stop_none_is_none():
 
 def test_transcribe_worker_failure_propagates(monkeypatch):
     monkeypatch.setattr(s, "_interpreter", lambda: "C:\\fake\\python.exe")
+    monkeypatch.setattr(s, "model_path", lambda size: size)  # the model is there
     monkeypatch.setattr(s, "_check_not_silent", lambda p: None)
     def boom(exe, w, m):
         raise RuntimeError("simulated worker crash")
@@ -24,6 +25,7 @@ def test_transcribe_worker_failure_propagates(monkeypatch):
 
 def test_transcribe_without_interpreter_reports_failure(monkeypatch, tmp_path):
     wav = tmp_path / "a.wav"; wav.write_bytes(b"x" * 4000)
+    monkeypatch.setattr(s, "model_path", lambda size: size)  # the model is there
     monkeypatch.setattr(s, "_check_not_silent", lambda p: None)
     monkeypatch.setattr(s, "_interpreter", lambda: None)
     calls = {}
@@ -75,6 +77,7 @@ def test_record_stop_sends_q_then_returns_path_when_wav_exists(monkeypatch, tmp_
 
 def test_hallucinations_are_dropped_speech_is_kept(monkeypatch, tmp_path):
     wav = tmp_path / "s.wav"; wav.write_bytes(b"x" * 4000)
+    monkeypatch.setattr(s, "model_path", lambda size: size)  # the model is there
     monkeypatch.setattr(s, "_check_not_silent", lambda p: None)  # not silent
     monkeypatch.setattr(s, "_interpreter", lambda: "C:\\fake\\python.exe")
 
@@ -86,10 +89,10 @@ def test_hallucinations_are_dropped_speech_is_kept(monkeypatch, tmp_path):
 
 
 def test_missing_and_available_agree(monkeypatch):
-    monkeypatch.setattr(s.optional_python, "resolve", lambda *m: "C:\\py.exe")
+    monkeypatch.setattr(s.voice_install.optional_python, "resolve", lambda *m: "C:\\py.exe")
     monkeypatch.setattr(s, "_ffmpeg", lambda: "ffmpeg")
     assert s.available() and s.missing() == ""
-    monkeypatch.setattr(s.optional_python, "resolve", lambda *m: None)
+    monkeypatch.setattr(s.voice_install.optional_python, "resolve", lambda *m: None)
     assert not s.available() and s.missing() == "faster-whisper"
     monkeypatch.setattr(s, "_ffmpeg", lambda: None)
     assert s.missing() == "faster-whisper + ffmpeg"
@@ -97,6 +100,7 @@ def test_missing_and_available_agree(monkeypatch):
 
 def test_silent_clip_returns_empty(monkeypatch, tmp_path):
     wav = tmp_path / "q.wav"; wav.write_bytes(b"x" * 4000)
+    monkeypatch.setattr(s, "model_path", lambda size: size)  # the model is there
     monkeypatch.setattr(s, "_check_not_silent", lambda p: "[listen] silence")
     assert s.transcribe(str(wav)) == ""
 

@@ -154,12 +154,15 @@ class AgentAuthority:
     backend: str
     model: str | None
     thinking_level: str
+    #: `backend_selection: unchosen`: `backend` is a placeholder nothing may contact.
+    backend_unchosen: bool = False
 
     @classmethod
     def from_agent(cls, agent: Agent) -> AgentAuthority:
         execution = agent.settings["execution"]
         return cls(agent.name, agent.agent_id, execution["backend"],
-                   execution["model"], execution["thinking_level"])
+                   execution["model"], execution["thinking_level"],
+                   execution.get("backend_selection") == "unchosen")
 
 
 class AgentSession:
@@ -197,7 +200,7 @@ class AgentSession:
     @classmethod
     def create_fresh(cls, store: AgentStore, *, name: str, agent_id: str,
                      backend: str, model: str | None, thinking_level: str,
-                     allow_unchosen: bool = False) -> AgentSession:
+                     allow_unchosen: bool = False, backend_unchosen: bool = False) -> AgentSession:
         """Reserve one caller-generated name/UUID, never overwrite or rename.
 
         Callers use liteharness.naming.generate_name; collisions are explicit,
@@ -210,6 +213,8 @@ class AgentSession:
         execution = {"backend": backend, "model": model, "thinking_level": thinking_level}
         if allow_unchosen and model is None:
             execution['model_selection'] = 'unchosen'
+        if backend_unchosen:
+            execution['backend_selection'] = 'unchosen'
         if (any(not isinstance(execution[k], str) or not execution[k].strip()
                 for k in ('backend', 'thinking_level'))
                 or (not (allow_unchosen and model is None)
@@ -295,7 +300,8 @@ class AgentSession:
         self._require_owned()
         return _unlinked(self._agent.conversations_root / valid_id(conversation_id))
 
-    def update_execution(self, *, backend: str, model: str | None, thinking_level: str) -> AgentAuthority:
+    def update_execution(self, *, backend: str, model: str | None, thinking_level: str,
+                         backend_unchosen: bool | None = None) -> AgentAuthority:
         """Publish execution under this process lease; retain failed temp evidence.
 
         `model=None` clears the choice (`model_selection: unchosen`): a backend
@@ -316,6 +322,11 @@ class AgentSession:
         settings = deepcopy(before.settings)
         settings['execution'].update(execution)
         settings['execution']['model_selection'] = 'unchosen' if model is None else 'chosen'
+        # None keeps the mark until the backend changes, which is a choice.
+        if backend_unchosen:
+            settings['execution']['backend_selection'] = 'unchosen'
+        elif backend_unchosen is False or backend != before.settings['execution']['backend']:
+            settings['execution'].pop('backend_selection', None)
         target = _unlinked(self._agent.directory / SETTINGS_NAME)
         temporary = _unlinked(self._agent.directory / ('.settings.update.' + str(uuid4()) + '.json'))
         with temporary.open('x', encoding='utf-8') as handle:

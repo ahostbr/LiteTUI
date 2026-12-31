@@ -173,6 +173,12 @@ def lore_block(app) -> str:
     return LORE_OPENING + '\n'.join([*([text] if text else []), *warnings]) + '\n'
 
 
+# Seen 2026-12-30: a bare "hello" on a new PC read memory.md and listed the folder before answering.
+STORE_BLANK = ('All of these are still blank: this is a new profile. There is nothing to read and '
+               'nothing to look up. Do not open them or look around the folder unless the person asks for '
+               'work; answer a greeting or a plain question directly, with no tool.')
+
+
 def store_block(app, live: bool=False) -> str:
     # memory.md is capped hardest ON PURPOSE: it is an index, and an index
     # that needs more than this has stopped being one.
@@ -197,7 +203,15 @@ def store_block(app, live: bool=False) -> str:
     # local 27B, where it crowds out the conversation itself. The text
     # below must not promise a per-turn refresh -- an instruction that
     # quietly stopped being true is worse than no instruction at all.
-    return STORE_OPENING + '\n\n'.join(parts) + '\n'
+    blank = '\n\n' + STORE_BLANK if _store_is_blank(app, files) else ''
+    return STORE_OPENING + '\n\n'.join(parts) + blank + '\n'
+
+def _store_is_blank(app, files) -> bool:
+    """A new profile: all three files are still as LiteTUI made them."""
+    from litetui.agent_store import AGENT_SEED_FILES
+    return all(name in AGENT_SEED_FILES
+               and (app._read_store_file(name, cap) or '').strip() == AGENT_SEED_FILES[name].strip()
+               for name, cap in files)
 
 def store_block_start(content: str) -> int:
     """Locate a generated trailing snapshot, never a bare marker in user text.

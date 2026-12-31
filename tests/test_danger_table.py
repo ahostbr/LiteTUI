@@ -320,7 +320,7 @@ def test_scheduled_is_gone_and_migrates_to_interactive():
     from litetui import convo_settings, settings
 
     assert "scheduled" not in tp.PROFILES and not hasattr(tp, "SCHEDULED") and not hasattr(tp, "unattended")
-    assert tp.selectable_profile_names() == tp.PROFILE_NAMES == ("strict", "interactive", "autonomous")
+    assert tp.selectable_profile_names() == tp.PROFILE_NAMES == ("ask", "strict", "interactive", "autonomous")
     assert settings._selectable_profile("scheduled") == tp.INTERACTIVE
     assert settings._coerce("tool_policy_profile", "scheduled", tp.AUTONOMOUS) == tp.INTERACTIVE
     cs = convo_settings.ConvoSettings()

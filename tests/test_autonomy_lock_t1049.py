@@ -36,7 +36,8 @@ def test_owner_can_always_manually_set_autonomous(monkeypatch, seat):
     monkeypatch.setattr(m.settings_runtime, "persist_or_raise", lambda *_: None)
 
     # Human cycle key and the footer toggle both use the same setter.
-    a.action_cycle_tool_profile()
+    a.action_cycle_tool_profile()  # strict -> ask
+    a.action_cycle_tool_profile()  # ask -> autonomous
     assert a.settings.tool_policy_profile == a._active_tool_profile == AUTONOMOUS
     assert a._cli_tool_profile is None
     assert a.set_tool_profile(STRICT, source="footer") is True
@@ -75,7 +76,8 @@ def test_spawned_interactive_launch_can_choose_autonomous(monkeypatch, route):
     if route == "cycle":
         a.action_cycle_tool_profile()  # the seat's own shift+tab key
         assert a._active_tool_profile == STRICT
-        a.action_cycle_tool_profile()  # strict -> autonomous
+        a.action_cycle_tool_profile()  # strict -> ask
+        a.action_cycle_tool_profile()  # ask -> autonomous
     elif route == "rpc":
         rpc._dispatch(a, {"type": "set", "id": "p", "profile": AUTONOMOUS})
     else:
@@ -98,4 +100,4 @@ def test_confirm_route_still_uses_ownership_not_profile():
     assert seat_authority.confirm_route(seat) == "spawner"
     seat._rpc = seat._approval_host = True
     assert seat_authority.confirm_route(seat) == "host"
-    assert tool_policy.cycle(STRICT) == AUTONOMOUS
+    assert tool_policy.cycle(STRICT) == "ask" and tool_policy.cycle("ask") == AUTONOMOUS

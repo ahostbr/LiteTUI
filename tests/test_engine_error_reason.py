@@ -319,6 +319,18 @@ def test_the_other_backends_connection_copy_is_byte_identical():
         "backends (/backend).")
 
 
+@pytest.mark.parametrize("name, said", [
+    ("lmstudio", "LM Studio closed the connection in the middle of the answer. Start it again, then send."),
+    ("llamacpp", "The llama.cpp server closed the connection in the middle of the answer. Start it again, then send."),
+    ("openrouter", "The connection closed in the middle of the answer. Send your message again."),
+])
+def test_a_server_that_goes_away_mid_answer_is_named_with_what_to_do(name, said):
+    import httpx
+
+    cut = httpx.RemoteProtocolError("peer closed connection without sending complete message body")
+    assert _plain_backend_error(cut, name) == said
+
+
 def test_a_bare_name_still_works_and_gets_the_generic_sentence():
     """⬜ Fourteen call sites passed a NAME before T862, and several arms still
     do. A caller with only a string cannot be asked for a remedy, so it must get

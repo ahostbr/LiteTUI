@@ -20,6 +20,7 @@ from litetui.steady_input import HostedInput
 
 import difflib
 import json
+import re
 import shutil
 from functools import partial
 from pathlib import Path
@@ -35,7 +36,8 @@ from textual.widgets import Input, Label, Select, Static, Switch, TabbedContent,
 from litetui import settings_runtime
 from litetui import cline_backend
 from litetui import context_choice
-from litetui import engine_autostart, engine_words
+from litetui import engine_autostart, engine_detect, engine_words
+from litetui import last_used
 from litetui import free_tier
 from litetui import llm_backend
 from litetui import model_transport
@@ -89,6 +91,7 @@ def switch_model(app, target: str) -> bool:
     # A failed owned publication must not retire the previous launch choice.
     app.model_id = target
     _retire_cli_model(app, target)
+    last_used.record(app)
     if unchanged:
         return True
     app._model_thinking_levels = None
@@ -175,6 +178,7 @@ def _record_engine_pick(app, model: str) -> None:
     remember = getattr(app, "_remember_for_this_convo", None)
     if remember is not None and getattr(app, "_agent_session", None) is not None:
         remember("model", model)
+    last_used.record(app)
     _refresh_header(app)
 
 
@@ -415,15 +419,27 @@ def _choose_model(app, target: str) -> None:
                 set_settings(candidate)
         unchanged_model = target == app.model_id
         switch_model(app, target)
-        if tokens and changed and unchanged_model:
-            # Re-picking the model that is already active with a new size: switch_model had nothing to do,
-            # so apply the new window explicitly (an explicit act, like the /settings control).
+        if tokens and (reload or (changed and unchanged_model)):
+            # The box said another number loads it again, also when the setting already held that number or
+            # the model has more room than asked. Re-picking the active model needs it said explicitly too.
             app.apply_context_length(force=True)
 
+    reload = (context_choice.loaded_window(app, backend, target) is not None
+              and not getattr(app.backend, "attached", False))
     context_choice.ask(app, backend, target, _go)
 
 
+def _refused_blank(app) -> bool:
+    """A blank window's backend is a placeholder: nothing may be asked of it."""
+    if not last_used.unchosen(app):
+        return False
+    app.system_message(last_used.blank_words(app))
+    return True
+
+
 def _cmd_model(app, name: str, arg: str) -> None:
+    if _refused_blank(app):
+        return
     if not arg and getattr(app.backend, "name", "") == "ninfer":
         _pick_ninfer_artifact(app)
         return
@@ -452,6 +468,8 @@ def _cmd_model(app, name: str, arg: str) -> None:
 
 
 def _cmd_reconnect(app, name: str, arg: str) -> None:
+    if _refused_blank(app):
+        return
     if getattr(app, '_chat_running', lambda: False)():
         app.system_message('Finish or stop the current turn before reconnecting.')
         return
@@ -474,6 +492,8 @@ def _then_pick_model(app, worker=None) -> None:
         asyncio.get_running_loop()
     except RuntimeError:
         return                              # no UI loop running: nothing can show a picker
+    # This opens the list: the reconnect must not open a second one over or under it.
+    app._unchosen_picker_offered = True
 
     async def _go() -> None:
         await await_reconnect(worker)
@@ -486,7 +506,8 @@ def _switch_backend(app, choice: str, *, make_default: bool = False, then_pick: 
     if getattr(app, "_chat_running", lambda: False)():
         app.system_message("Finish or stop the current turn before switching backends.")
         return
-    if choice == app.backend.name and not getattr(app, '_resume_backend_error', None):
+    if (choice == app.backend.name and not getattr(app, '_resume_backend_error', None)
+            and not last_used.unchosen(app)):
         if make_default:
             settings_runtime.save_selection_defaults(backend=choice, backend_chosen=True)
         app.system_message(f"Already on {choice}")
@@ -627,6 +648,8 @@ def _lend_vram(app, backend, raw: str) -> None:
 
 def _cmd_engine(app, name: str, arg: str) -> None:
     """/engine start [N]|stop|restart|status|lanes N — the NInfer, Strata or Xolotl process LiteTUI may own."""
+    if _refused_blank(app):
+        return
     backend = app.backend
     if getattr(backend, "name", "") not in llm_backend.ENGINE_BACKENDS:
         from litetui import gpu_gate
@@ -941,7 +964,7 @@ def _cmd_backend(app, name: str, arg: str) -> None:
         if choice:
             _switch_backend(app, choice, make_default=make_default, then_pick=True)
 
-    title = "Select the default engine" if make_default else "Select the engine for this conversation"
+    title = "Select the default engine (until a model has been used)" if make_default else "Select the engine for this conversation"
     pick(app, title, rows, _picked, current=app.backend.name)
 
 
@@ -1011,6 +1034,11 @@ def _notice(app, text: str):
 _USE_DEFAULT = object()
 
 
+#: An engine saying the card (or the PC) had no room, in the words engines use for it.
+_NO_ROOM = re.compile(r"(?i)out of memory|failed to allocate|unable to allocate|cudamalloc|"
+                      r"(not enough|insufficient) (video |gpu )?(v?ram|memory)")
+
+
 def _start_load(app, target: str, ctx=_USE_DEFAULT) -> None:
     """Load `target`. ONE body for the typed name and the picked one.
 
@@ -1035,7 +1063,11 @@ def _start_load(app, target: str, ctx=_USE_DEFAULT) -> None:
         try:
             await app.backend.load(target, ctx=want, notice=_notice(app, _msg))
         except llm_backend.BackendError as e:
-            app.system_message(str(e))
+            app.system_message(str(e))  # the engine's own words
+            if _NO_ROOM.search(str(e)):
+                pick(app, f"{target} did not fit in the memory that is free. Close what else uses it, then:",
+                     [("again", "Try again"), ("no", "Not now")],
+                     lambda choice: _start_load(app, target, ctx) if choice == "again" else None, current="again")
             return
         app.system_message(f"Loaded: {target}")
         _say_projector(app, target)
@@ -1122,6 +1154,8 @@ def _read_load_ctx(app, body) -> None:
 
 
 def _cmd_load(app, name: str, arg: str) -> None:
+    if _refused_blank(app):
+        return
     if getattr(app.backend, "remote", False):
         app.system_message("Remote models need no loading. Select one with /model.")
         return
@@ -1193,6 +1227,8 @@ def _cmd_load(app, name: str, arg: str) -> None:
 
 
 def _cmd_unload(app, name: str, arg: str) -> None:
+    if _refused_blank(app):
+        return
     if getattr(app.backend, "remote", False):
         app.system_message("Remote models do not occupy local model memory.")
         return
@@ -1980,13 +2016,88 @@ def _cmd_modelcfg(app, name: str, arg: str) -> None:
 
 # ── First-boot engine picker ─────────────────────────────────────────────────
 
+_MORE = "more"
+
+
+def _first_rows(app) -> tuple[list[engine_detect.Found], list[tuple[str, str]]]:
+    """What is on this PC (LM Studio and llama.cpp first), then one line to everything /backend offers."""
+    found = [hit for hit in (engine_detect.lm_studio(app.settings), engine_detect.llama_cpp(app.settings)) if hit]
+    for name, label in backend_rows(app):
+        if name in llm_backend.ENGINE_BACKENDS:
+            mark = label.partition("· ")[2]
+            if mark.startswith("server answering") or (mark.startswith("installed,") and "no model" not in mark):
+                found.append(engine_detect.Found(name, label))
+    return found, [(hit.backend, hit.label) for hit in found] + [(_MORE, "More engines and accounts")]
+
+
+def _offer_first_engine(app) -> None:
+    """A blank window asks by itself: Enter takes the engine on top, then /model's list opens."""
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        app.system_message(last_used.blank_words(app))
+        return                              # no UI loop running: nothing can show a picker
+    if getattr(app, "_rpc", False):
+        app.system_message(last_used.blank_words(app))
+        return                              # a headless child: there is no one to ask
+
+    async def _go() -> None:
+        found, rows = await asyncio.to_thread(_first_rows, app)
+        # A first start also asks for a name and a language: those are answered first, not buried.
+        while len(app.screen_stack) > 1:
+            await asyncio.sleep(0.1)
+        if not last_used.unchosen(app):
+            return                          # /backend was typed while we looked
+        if not found:
+            app.system_message(engine_detect.NOTHING_FOUND)
+
+            def _again(choice: str | None) -> None:
+                if choice == "again":
+                    _offer_first_engine(app)
+                elif choice == _MORE:
+                    _cmd_backend(app, "/backend", "")
+
+            pick(app, "No model server found. Start LM Studio, then look again.",
+                 [("again", "Look again"), (_MORE, "More engines and accounts")], _again, current="again")
+            return
+
+        def _picked(choice: str | None) -> None:
+            if choice is None:
+                app.system_message(last_used.blank_words(app))
+                return
+            if choice == _MORE:
+                _cmd_backend(app, "/backend", "")
+                return
+            hit = next((h for h in found if h.backend == choice), None)
+            where = {}
+            if hit and hit.attach:
+                where["llama_attach_hosts"] = [hit.attach, *app.settings.llama_attach_hosts]
+            if hit and hit.executable:
+                where["llama_executable"] = hit.executable
+            if where:
+                for key, value in where.items():
+                    setattr(app.settings, key, value)
+                settings_runtime.save_selection_defaults(**where)
+            _switch_backend(app, choice, make_default=True, then_pick=True)
+
+        pick(app, "Which engine? Enter takes the one on top.", rows, _picked, current=rows[0][0])
+
+    app.run_worker(_go(), exclusive=False, name="first-engine")
+
+
 def _activate(app) -> None:
-    """Exactly once, and only when BOTH engines are detected, ask which one
-    this seat should use. One engine → chosen silently. Esc → not marked
-    chosen, so the question returns next boot (a dismissed question is not an
-    answer). Detection is deliberately offline-cheap: an exe on disk and a
-    CLI on PATH — no network probes on the boot path."""
+    """A blank window offers the engines on this PC (Ryan 2026-12-30: nothing used, nothing guessed).
+
+    Otherwise, with no backend saved: one engine is taken, both are asked about. Esc → not marked
+    chosen, so the question returns next boot. That path reads only an exe and a CLI on PATH."""
     s = app.settings
+    if last_used.unchosen(app):
+        if getattr(app, "_unplaced_model", None):  # --model with no backend: say it was not loaded
+            app.system_message(last_used.blank_words(app))
+        _offer_first_engine(app)
+        return
     if s.backend in model_transport.OAUTH_PROVIDERS or s.backend == "anthropic":
         return
     if s.backend_chosen:
@@ -2069,7 +2180,7 @@ def _register(ctx) -> None:
     ctx.command(
         ("/backend",), _cmd_backend,
         palette="Switch backend",
-        help="Choose this conversation's backend; --default also sets the startup default.",
+        help="Choose this conversation's backend. --default also saves it: a new window opens on it until a model has been used.",
         group="backend",
         order=50,
     )

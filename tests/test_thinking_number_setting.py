@@ -24,7 +24,7 @@ def test_a_file_with_todays_strings_loads_unchanged(tmp_path, level):
 
 
 def test_ryans_own_settings_value_loads_unchanged(tmp_path):
-    """C:/Projects/LiteTUI/settings.json holds thinking_level "high" and compact_thinking_level "low"."""
+    """A settings file that holds thinking_level "high" and compact_thinking_level "low"."""
     s = _load(tmp_path, {"thinking_level": "high", "compact_thinking_level": "low"})
     assert (s.thinking_level, s.compact_thinking_level) == ("high", "low")
 

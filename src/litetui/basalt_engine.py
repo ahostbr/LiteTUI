@@ -326,9 +326,14 @@ def speed_in_use(settings, pack) -> str | None:
 
 
 def model_defaults(pack, settings=None) -> dict:
-    """The pack's own Basalt settings, with those of the speed in use over them."""
+    """The pack's own Basalt settings, with those of the speed in use over them. Its context gives way once the
+    user has picked one for this model in /model: Ryan 2026-12-29 chose 500,000, was shown 500,000, and the
+    pack's file started the engine at 150,000."""
     values, speeds, _default = _read_model_file(pack)
-    return {**values, **speeds.get(speed_in_use(settings, pack), {})}
+    own = {**values, **speeds.get(speed_in_use(settings, pack), {})}
+    if (getattr(settings, "model_context_overrides", None) or {}).get(f"basalt:{model_name(pack)}"):
+        own.pop("max-context", None)
+    return own
 
 
 def speed_blank_label(settings) -> str:

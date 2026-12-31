@@ -116,6 +116,17 @@ async function handle(cmd, a) {
         a.to === undefined || a.to === null ? null : String(a.to),
       ]);
 
+    case "close-tab": {
+      // Close a tab by id. Auto-detects the active tab when no id is given.
+      // The extension has the "tabs" permission, so removal needs no
+      // user gesture and no trusted event.
+      const id = a.tab_id !== undefined && a.tab_id !== null ? a.tab_id : (await resolveTab(null));
+      const before = await chrome.tabs.get(id).catch(() => null);
+      if (!before) return { closed: false, error: "tab not found: " + id };
+      await chrome.tabs.remove(id);
+      return { closed: true, tab_id: id, url: before.url || "", title: before.title || "" };
+    }
+
     case "screenshot":
       return await screenshot(
         a.tab_id,
@@ -141,10 +152,21 @@ async function navigate(url, tabId, newTab, timeoutMs) {
 
   let id;
   if (newTab) {
-    // create() starts loading immediately, so attach the waiter around it.
+    // The old waiter was attached AFTER create() resolved, and an instant
+    // load (about:blank) finishes inside that round-trip: the single
+    // "complete" event fires before anyone is listening and the wait burns
+    // the whole timeout. Poll the status instead — polling cannot miss an
+    // event, and an already-complete tab returns on the first check.
     const created = await chrome.tabs.create({ url });
     id = created.id;
-    await waitComplete(id, timeoutMs);
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if ((await chrome.tabs.get(id)).status === "complete") break;
+      if (Date.now() > deadline) {
+        throw new Error("navigate timed out after " + timeoutMs + "ms");
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
   } else {
     id = await resolveTab(tabId);
     // Attach the listener BEFORE triggering the nav — otherwise a fast load can

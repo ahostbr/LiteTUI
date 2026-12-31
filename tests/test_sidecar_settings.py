@@ -57,7 +57,8 @@ def test_every_public_field_uses_the_same_ui_model_for_label_and_search(tmp_path
                 continue
             metadata = ui["fields"][field.name]
             assert metadata == {"key": field.name, "label": field.label,
-                                "description": field.description, "keywords": list(field.keywords)}
+                                "description": field.description, "keywords": list(field.keywords),
+                                **({"path": field.path} if field.path else {})}
     descriptions = [field["description"] for field in ui["fields"].values()]
     assert len(descriptions) == len(set(descriptions))
     assert all(description and "choose how" not in description.lower() for description in descriptions)

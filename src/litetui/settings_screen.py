@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from litetui.steady_input import HostedInput
 
+import asyncio
 import json
 
 from copy import deepcopy
@@ -58,7 +59,7 @@ from textual.widgets import (
 # later would not appear, and the test proving it appears could only pass
 # by patching THIS module -- i.e. by touching the screen, which is the
 # exact thing the derivation exists to stop being necessary.
-from litetui import free_tier, gpu_gate, llm_backend, stt_backend, tool_policy, voice_backend
+from litetui import free_tier, gpu_gate, llm_backend, stt_backend, tool_policy, voice_backend, voice_install
 from litetui import basalt_engine
 from litetui import ninfer_engine
 from litetui import strata_options
@@ -76,7 +77,9 @@ from litetui.settings_ui_adapter import (
     SnapshotProvider,
     persistence_error,
 )
+from litetui import path_field
 from litetui.settings_ui_model import (
+    PATH_FIELDS,
     SETTINGS_SECTIONS,
     SettingSearchHit,
     SettingsSectionSpec,
@@ -619,6 +622,7 @@ class SettingsBody(Widget):
     def _canonical_state(state: dict) -> dict:
         """Remove view-only state and normalize hook JSON field values."""
         out = deepcopy(state)
+        out.pop("set-search", None)        # what was searched for is not a setting
         hooks_state = out.get("_hooks_editor")
         if isinstance(hooks_state, dict):
             hooks_state.pop("messages", None)
@@ -687,22 +691,28 @@ class SettingsBody(Widget):
             f"{field_count} direct field match{'es' if field_count != 1 else ''}"
         )
 
-        def focus_hit() -> None:
-            header = self.query_one(
-                f"#set-section-{first.section_id}", SettingsSectionHeader
-            )
-            header.scroll_visible()
-            if first.field_names:
-                widget = header.first_matching_widget(first.field_names)
-                if widget is not None:
-                    widget.focus()
+        def show_hit() -> None:
+            # Scroll only: taking the focus here ate every letter after the first. Enter goes there.
+            self.query_one(f"#set-section-{first.section_id}", SettingsSectionHeader).scroll_visible()
 
-        self.call_after_refresh(focus_hit)
+        self.call_after_refresh(show_hit)
         return hits
 
     @on(Input.Changed, "#set-search")
     def _search_changed(self, event: Input.Changed) -> None:
         self._apply_search(event.value)
+
+    @on(Input.Submitted, "#set-search")
+    def _search_enter(self, event: Input.Submitted) -> None:
+        event.stop()
+        for hit in search_settings(event.value):
+            found = self.query(f"#set-section-{hit.section_id}")
+            if found and hit.field_names:
+                widget = found.first().first_matching_widget(hit.field_names)
+                if widget is not None:
+                    widget.focus()
+                    widget.scroll_visible()
+                    return
 
     @on(Button.Pressed, "#set-search-clear")
     def _search_clear(self) -> None:
@@ -734,20 +744,65 @@ class SettingsBody(Widget):
             json.dumps(value) if isinstance(value, dict) else
             ",".join(value) if isinstance(value, list) else str(value)
         )
+        kind = PATH_FIELDS.get(name)
+        off = locked is not None or bool(capability and not capability.editable)
+        if kind and not shown and (here := path_field.found(name)):
+            placeholder = f"found: {here}"
         with Vertical(classes="set-row"):
             yield Label(label, classes="set-label")
-            yield HostedInput(
+            box = HostedInput(
                 value=shown,
                 placeholder=placeholder or "unset — server default",
                 id=f"f-{name}",
-                disabled=locked is not None or bool(capability and not capability.editable),
+                disabled=off,
                 classes="set-input",
                 password=password,
             )
+            if kind:
+                with Horizontal(classes="set-path"):
+                    yield box
+                    yield Button(f"Choose {kind}", id=f"choose-{name}", classes="path-choose", disabled=off)
+                    yield Button("Open folder", id=f"open-{name}", classes="path-open")
+                yield Static(path_field.problem(name, shown), id=f"wrong-{name}", classes="set-help set-wrong",
+                             markup=False)
+            else:
+                yield box
             note = help_text
             if locked:
                 note = f"LOCKED by ${locked} — unset it to edit here.  {help_text}"
             yield Static(note, classes="set-help")
+
+    @on(Button.Pressed, ".path-choose")
+    def _choose_path(self, event) -> None:
+        event.stop()
+        name = event.button.id.removeprefix("choose-")
+        box = self.query_one(f"#f-{name}", Input)
+
+        async def _go() -> None:
+            try:
+                chosen = await asyncio.to_thread(path_field.choose, name, box.value, f"Choose {PATH_FIELDS[name]}")
+            except (path_field.NoDialog, OSError):
+                self.query_one(f"#wrong-{name}", Static).update(path_field.NO_DIALOG)
+                return
+            if chosen:
+                box.value = chosen
+
+        self.run_worker(_go(), exclusive=True, group="choose-path")
+
+    @on(Button.Pressed, ".path-open")
+    def _open_path(self, event) -> None:
+        event.stop()
+        name = event.button.id.removeprefix("open-")
+        path_field.open_folder(name, self.query_one(f"#f-{name}", Input).value)
+
+    @on(Input.Changed)
+    def _check_path(self, event) -> None:
+        name = (event.input.id or "").removeprefix("f-")
+        if name in PATH_FIELDS:
+            if path_field.clean(event.value) != event.value.strip():
+                event.input.value = path_field.clean(event.value)
+                return
+            self.query_one(f"#wrong-{name}", Static).update(path_field.problem(name, event.value))
 
     def _key_row(self, name: str):
         """A free-tier source key: masked, and blank falls back to its env var."""
@@ -933,32 +988,32 @@ class SettingsBody(Widget):
                         # discovered asynchronously, so "not in the list" is the
                         # normal state for the first moment of every launch —
                         # this crashed intermittently and read as haunted.
-                        model_choices = [("(whatever LM Studio has loaded)", "")] + [
+                        model_choices = [("(none chosen)", "")] + [
                             (m, m) for m in self._models
                         ]
                         _cur = self._start.default_model
                         if _cur and _cur not in self._models:
                             model_choices.append((f"{_cur}  (not currently served)", _cur))
                         locked = settings_mod.source_of("default_model")
+                        pin = self._backend_control("pin_default_model")
+                        # One setting, one line: the switch and the model it pins.
                         with Vertical(classes="set-row"):
-                            yield Label("Default model", classes="set-label")
-                            yield Select(
-                                literal_options(model_choices),
-                                value=self._start.default_model or "",
-                                id="f-default_model",
-                                allow_blank=False,
-                                disabled=locked is not None,
-                            )
+                            yield Label("New windows always start with this model", classes="set-label")
+                            with Horizontal(classes="set-switchline"):
+                                yield Switch(value=bool(self._start.pin_default_model), id="f-pin_default_model",
+                                             disabled=bool(pin and not pin.editable))
+                                yield Select(
+                                    literal_options(model_choices),
+                                    value=self._start.default_model or "",
+                                    id="f-default_model",
+                                    allow_blank=False,
+                                    disabled=locked is not None,
+                                )
                             yield Static(
                                 (f"LOCKED by ${locked}.  " if locked else "")
-                                + "Selected on connect when the server is serving it.",
+                                + (pin.help if pin else "Off: a new window starts with what was used last."),
                                 classes="set-help",
                             )
-                        yield from self._switch_row(
-                            "pin_default_model",
-                            "Re-apply on every connect",
-                            "Off = only pick it when nothing is loaded. On = always switch back to it.",
-                        )
                         yield from self._text_row(
                             "default_context_length",
                             "Load with context length",
@@ -1451,8 +1506,9 @@ class SettingsBody(Widget):
                         with Vertical(classes="set-row"):
                             with Horizontal(classes="set-switchline"):
                                 yield Button("Test fallback voice", id="voice-test")
-                                yield Button("Install edge support",
+                                yield Button(f"Install edge voice ({voice_install.SIZES_MB['voice-edge'][0]} MB)",
                                              id="voice-install-edge")
+                                yield Button("Remove voice packages", id="voice-remove")
                         # ── Dictate (STT in) ──
                         yield Label("Dictate — voice to text (STT in)",
                                     classes="set-label")
@@ -1463,7 +1519,7 @@ class SettingsBody(Widget):
                              ("tiny.en — ~75 MB, snappy", "tiny.en"),
                              ("small.en — ~465 MB, best", "small.en")],
                             "Local speech-to-text for the mic button and the record "
-                            "hotkey. Downloaded on first use. Transcript appends to "
+                            "hotkey. Fetched only by the button below. Transcript appends to "
                             "the input box.")
                         yield from self._select_row(
                             "stt_mic", "Microphone",
@@ -1483,6 +1539,8 @@ class SettingsBody(Widget):
                                 "it. Applies on save.", classes="set-help")
                         with Vertical(classes="set-row"):
                             yield Button("Download voice-in model", id="voice-dl-stt")
+                            yield Static("", id="voice-dl-what", classes="set-help", markup=False)
+                            self.call_after_refresh(self._show_stt_download, self._start.stt_model)
                             yield Static("", id="voice-status", classes="set-help", markup=False)
                 with TabPane("Generation", id="tab-generation"):
                     with VerticalScroll(classes="set-scroll"):
@@ -2067,7 +2125,7 @@ class SettingsBody(Widget):
             with Horizontal(id="set-buttons"):
                 yield Button("Save", variant="primary", id="set-save")
                 yield Button("Cancel", id="set-cancel")
-                yield Button("Restore defaults", variant="warning", id="set-defaults")
+                yield Button("Restore defaults", id="set-defaults")
                 if self._settings_adapter.enabled:
                     yield Button("Retry failed", id="set-retry", disabled=True)
                 # `.inline` — three buttons already share this row, and
@@ -2609,8 +2667,18 @@ class SettingsBody(Widget):
     @on(Button.Pressed, "#voice-install-edge")
     def _voice_install_edge(self) -> None:
         self.query_one("#voice-status", Static).update(
-            "Installing edge-tts + playsound…")
+            "Installing edge-tts…")
         self.run_worker(self._do_install_edge, thread=True)
+
+    @on(Button.Pressed, "#voice-remove")
+    def _voice_remove(self) -> None:
+        self.query_one("#voice-status", Static).update("Removing the voice packages…")
+
+        def go() -> None:
+            said = voice_install.remove()
+            self.app.call_from_thread(self.query_one("#voice-status", Static).update, said)
+
+        self.run_worker(go, thread=True)
 
     def _do_install_edge(self) -> None:
         from litetui.voice_install import install_edge
@@ -2619,6 +2687,33 @@ class SettingsBody(Widget):
         self.app.call_from_thread(
             self.query_one("#voice-status", Static).update, msg)
 
+    def _stt_download_text(self, size: str) -> str:
+        """What a press would fetch, how big, and where to."""
+        from litetui import stt_backend
+
+        if size not in stt_backend.MODELS:
+            return f"{size}: not offered for download here."
+        fetch, takes = voice_install.SIZES_MB['voice-stt']
+        package = ("" if voice_install.resolve("faster_whisper") else
+                   f" It first fetches the faster-whisper packages ({fetch} MB, {takes} MB on disk) "
+                   f"into LiteTUI's own folder {voice_install.folder()}.")
+        if stt_backend.model_path(size):
+            return f"The model {size} is already on this PC.{package}"
+        return (f"Fetches the model Systran/faster-whisper-{size} ({stt_backend.MODELS[size][1] / 1e6:.0f} MB) from "
+                f"huggingface.co into {stt_backend.hub_dir()}.{package}")
+
+    def _show_stt_download(self, size: str) -> None:
+        # Looking for the package starts a Python: off the screen's thread.
+        def look() -> None:
+            text = self._stt_download_text(size)
+            self.app.call_from_thread(self.query_one("#voice-dl-what", Static).update, text)
+
+        self.run_worker(look, thread=True, group="stt-what", exclusive=True)
+
+    @on(Select.Changed, "#f-stt_model")
+    def _voice_stt_choice(self, event: Select.Changed) -> None:
+        self._show_stt_download(str(event.value))
+
     @on(Button.Pressed, "#voice-dl-stt")
     def _voice_dl_stt(self) -> None:
         size = self.query_one("#f-stt_model", Select).value
@@ -2626,43 +2721,25 @@ class SettingsBody(Widget):
         self.run_worker(lambda: self._do_dl_stt(size), thread=True)
 
     def _do_dl_stt(self, size: str) -> None:
-        """Install faster-whisper where the resolver will find it, then warm
-        the model cache UNDER THAT SAME INTERPRETER — the locked app venv is
-        never the target (same global-first rule as voice_install)."""
-        import shutil
-        import subprocess
-
+        """Install faster-whisper into LiteTUI's voice folder unless a Python here has it already,
+        then warm the model cache UNDER THAT SAME INTERPRETER."""
         from litetui import optional_python
 
         try:
             optional_python.invalidate()
-            exe = optional_python.resolve("faster_whisper")
+            exe = voice_install.resolve("faster_whisper")
             if exe is None:
-                target = optional_python.install_target()
-                uv = shutil.which("uv")
-                prefix = ([uv, "pip", "install", "--python", target] if uv
-                          else [target, "-m", "pip", "install"])
-                from litetui import ttyguard
-                done = ttyguard.run(prefix + ["faster-whisper"], timeout=600)
-                if done.returncode:
-                    raise subprocess.CalledProcessError(done.returncode, done.args,
-                                                        done.stdout, done.stderr)
-                optional_python.invalidate()
-                exe = optional_python.resolve("faster_whisper")
+                voice_install.install("voice-stt", timeout=600)
+                exe = voice_install.resolve("faster_whisper")
             if exe is None:
-                raise RuntimeError(
-                    "faster-whisper installed but not importable "
-                    "in any candidate Python")
+                raise RuntimeError("faster-whisper was installed but cannot be imported")
             # The download (first WhisperModel load) runs in the resolved
             # interpreter's child: same resolver as detection and live
             # transcription, and the HF cache is per-user, so the first real
             # dictation reuses it.
-            from litetui import ttyguard
-            r = ttyguard.run(
-                [exe, "-E", "-B", "-c",
-                 ("from faster_whisper import WhisperModel;"
-                  f" WhisperModel({size!r}, device='cpu', compute_type='int8')")],
-                timeout=600)
+            from litetui import stt_backend, ttyguard
+
+            r = ttyguard.run([exe, "-E", "-B", "-c", stt_backend.download_code(size)], timeout=1800)
             if r.returncode != 0:
                 raise RuntimeError((r.stderr or r.stdout or "").strip()[-200:])
             msg = f"{size} ready — the mic button and record hotkey now work."

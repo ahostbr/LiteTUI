@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import time
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from textual import on
@@ -13,7 +16,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from litetui.side_panel import SwapButton, close_dialog
-from litetui.tool_policy import PolicyDecision, approval_preview
+from litetui.tool_paths import resolve_tool_path
+from litetui.tool_policy import ASK, DESTRUCTIVE_IRREVERSIBLE, PolicyDecision, approval_preview
 
 #: How long a headless child waits for its host to answer one approval.
 #:
@@ -84,6 +88,26 @@ DENIED = ToolApproval(approved=False)
 ONCE = ToolApproval(approved=True)
 #: Run this call and record a standing rule so the same question is not re-asked.
 ALWAYS = ToolApproval(approved=True, remember=True)
+
+
+def plain_question(tool_name: str, args: dict) -> tuple[str, str]:
+    """One plain sentence, and under it exactly what would happen: the whole command or the full
+    paths (never cut), and the folder it happens in. Secrets stay hidden (approval_preview)."""
+    args = args or {}
+    here = str(args.get("cwd") or os.getcwd())
+    paths = args.get("paths") if isinstance(args.get("paths"), list) else None
+    if tool_name == "delete" and paths:
+        title = "Delete this file?" if len(paths) == 1 else f"Delete these {len(paths)} things?"
+        return title, "\n".join(str(resolve_tool_path(p)) for p in paths)
+    if args.get("command"):
+        return "Run this command?", f"{args['command']}\n\nin {here}"
+    if args.get("path") and tool_name in ("write", "edit"):
+        return "Change this file?", str(resolve_tool_path(args["path"]))
+    if args.get("url"):
+        return f"Send this to {urlsplit(str(args['url'])).hostname or 'the internet'}?", str(args["url"])
+    if args.get("query"):
+        return "Send this search out?", str(args["query"])
+    return f"Let {tool_name} do this?", approval_preview(args)
 
 
 class ToolApprovalScreen(ModalScreen[ToolApproval]):
@@ -245,13 +269,48 @@ class ToolApprovalBody(Vertical):
     BINDINGS = [
         Binding("pageup", "scroll_args(-1)", "Scroll the arguments up", show=False),
         Binding("pagedown", "scroll_args(1)", "Scroll the arguments down", show=False),
+        # Live only in the plain ("asks first") question; see check_action.
+        Binding("y", "key_answer('y')", show=False, priority=True),
+        Binding("n", "key_answer('n')", show=False, priority=True),
+        Binding("a", "key_answer('a')", show=False, priority=True),
+        Binding("enter", "key_answer('enter')", show=False, priority=True),
     ]
+    #: A question can open while the person is typing a message. An answer key counts
+    #: only after this long without any key.
+    QUIET_S = 1.0
 
     def __init__(self, tool_name: str, args: dict, decision: PolicyDecision):
         super().__init__()
         self.tool_name = tool_name
         self.args = args
         self.decision = decision
+        self.plain = decision.profile == ASK
+        # A deletion or another dangerous action is asked every time: no "always" for it.
+        self.may_always = DESTRUCTIVE_IRREVERSIBLE not in decision.capabilities
+        if self.plain:
+            self.ACTIONS_ROW_WIDTH = 62
+        self._last_key = time.monotonic()
+
+    def on_mount(self) -> None:
+        self._last_key = time.monotonic()
+
+    def on_key(self, event) -> None:
+        self._last_key = time.monotonic()
+
+    def check_action(self, action: str, parameters: tuple) -> bool:
+        return self.plain if action == "key_answer" else True
+
+    def action_key_answer(self, key: str) -> None:
+        now = time.monotonic()
+        typing, self._last_key = now - self._last_key < self.QUIET_S, now
+        if typing:
+            return
+        if key == "a" and not self.may_always:
+            return
+        if key != "enter":
+            close_dialog(self, {"y": ONCE, "n": DENIED, "a": ALWAYS}[key])
+        elif isinstance(self.screen.focused, Button):
+            self.screen.focused.press()  # No holds the focus when the question opens
 
     def on_resize(self) -> None:
         self.set_class(self.scrollable_content_region.width < self.ACTIONS_ROW_WIDTH, "-stacked")
@@ -294,6 +353,9 @@ class ToolApprovalBody(Vertical):
         box.scroll_to(y=box.scroll_offset.y + direction * step, animate=False)
 
     def compose(self) -> ComposeResult:
+        if self.plain:
+            yield from self._compose_plain()
+            return
         caps = " · ".join(sorted(self.decision.capabilities))
         yield Static(
             f"Allow `{self.tool_name}`?", markup=False, id="tool-approval-title"
@@ -332,6 +394,22 @@ class ToolApprovalBody(Vertical):
             yield Button("Allow once", variant="warning", id="tool-approval-allow")
             yield Button("Always allow", variant="error", id="tool-approval-always")
         yield SwapButton()
+
+    def _compose_plain(self) -> ComposeResult:
+        title, what = plain_question(self.tool_name, self.args)
+        yield Static(title, markup=False, id="tool-approval-title")
+        with VerticalScroll(id="tool-approval-args", can_focus=False):
+            yield Static(what, markup=False, id="tool-approval-args-text")
+        covered = "commands run" if self.tool_name in ("powershell", "bash") else f"{self.tool_name} runs"
+        hint = ("y yes · n no · a always · Esc no.\n"
+                f"Always: {covered} without asking until you close LiteTUI. Deleting still asks."
+                if self.may_always else "y yes · n no · Esc no. A deletion or other dangerous action is asked every time.")
+        yield Static(hint, markup=False, id="tool-approval-hint")
+        with Horizontal(id="tool-approval-actions"):
+            yield Button("No", variant="primary", id="tool-approval-deny")  # the highlight is where Enter goes
+            yield Button("Yes", id="tool-approval-allow")
+            if self.may_always:
+                yield Button("Always for this session", id="tool-approval-always")
 
     # ── state carry across a live host swap ──────────────────────────────────
     def get_state(self) -> dict:

@@ -20,9 +20,16 @@ from litetui.settings import Settings
 
 
 class FakeHandle:
-    def __init__(self, log):
+    def __init__(self, log, window=8192):
         self._log = log
+        self._window = window
         self.identifier = 'qwen'
+
+    def get_context_length(self):
+        return self._window
+
+    def get_load_config(self):
+        return types.SimpleNamespace(to_dict=lambda: {"contextLength": self._window, "gpu": {"ratio": "off"}})
 
     def unload(self):
         self._log.append(("unload",))
@@ -74,6 +81,33 @@ def test_load_passes_context_length(sdk):
     assert ("llm", "qwen", {"contextLength": 8192}) in sdk.log
     assert ("configure", "localhost:1234") in sdk.log
     assert ("timeout", 777) in sdk.log
+
+
+def test_a_model_loaded_too_small_is_unloaded_and_keeps_its_other_settings(sdk):
+    # .model() returns a loaded model unchanged, so without the unload nothing reloads.
+    asyncio.run(_backend().load("qwen", ctx=32768))
+    did = [entry for entry in sdk.log if entry[0] in ("unload", "llm")]
+    assert did == [("unload",), ("llm", "qwen", {"contextLength": 32768, "gpu": {"ratio": "off"}})]
+
+
+@pytest.mark.parametrize("back, said", [(True, "it is loaded again at 8,192"),
+                                        (False, "did not load again either")])
+def test_a_bigger_load_that_fails_brings_the_old_one_back_and_says_so(sdk, back, said):
+    def llm(key, config=None):
+        sdk.log.append(("llm", config["contextLength"]))
+        if config["contextLength"] == 32768 or not back:
+            raise RuntimeError("no room")
+
+    sdk.llm = llm
+    with pytest.raises(BackendError, match=said):
+        asyncio.run(_backend().load("qwen", ctx=32768))
+    assert [e for e in sdk.log if e[0] in ("unload", "llm")] == [("unload",), ("llm", 32768), ("llm", 8192)]
+
+
+@pytest.mark.parametrize("ctx", [8192, 4096])
+def test_a_model_loaded_big_enough_is_left_loaded(sdk, ctx):
+    asyncio.run(_backend().load("qwen", ctx=ctx))
+    assert ("unload",) not in sdk.log
 
 
 def test_load_without_ctx_sends_no_config(sdk):

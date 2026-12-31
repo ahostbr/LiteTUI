@@ -121,6 +121,11 @@ class Chrome:
     def tabs(self) -> list[dict]:
         return self._call("tabs")
 
+    def close_tab(self, tab_id: int | None = None) -> dict:
+        """Close a tab by id. With no id, closes the active tab of the last
+        focused window (same targeting as navigate/content)."""
+        return self._call("close-tab", tab_id=tab_id)
+
     def navigate(
         self,
         url: str,
@@ -557,6 +562,9 @@ def _main(argv: list[str]) -> int:
     sub.add_parser("ping", help="check the extension is connected")
     sub.add_parser("tabs", help="list open tabs")
 
+    ct = sub.add_parser("close-tab", help="close a tab (by id, or the active tab)")
+    ct.add_argument("tab_id", type=int, nargs="?")
+
     n = sub.add_parser("nav", help="navigate a tab to a url")
     n.add_argument("url")
     n.add_argument("--new-tab", action="store_true")
@@ -606,6 +614,8 @@ def _main(argv: list[str]) -> int:
                 print("{:>6}  {:<60}  {}".format(row["id"], title, row["url"]))
         elif a.cmd == "nav":
             print(json.dumps(ch.navigate(a.url, new_tab=a.new_tab)))
+        elif a.cmd == "close-tab":
+            print(json.dumps(ch.close_tab(a.tab_id)))
         elif a.cmd == "text":
             print(ch.text(a.selector))
         elif a.cmd == "click":

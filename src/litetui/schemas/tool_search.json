@@ -8,7 +8,7 @@
       "properties": {
         "query": {
           "type": "string",
-          "description": "`select:mcp__litesuite-tools__tasks` for exact names, or keywords such as `kanban task board` or `screenshot`"
+          "description": "`select:delete,monitor` for exact names, or keywords such as `remove a file` or `screenshot`"
         }
       },
       "required": ["query"]

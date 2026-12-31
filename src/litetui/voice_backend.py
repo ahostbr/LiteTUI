@@ -9,12 +9,12 @@ pytts and edge support". This is the TTS-out half.
                 download — the SAPI voices (David/Zira) are already installed.
                 The default local fallback. Robotic, but works offline.
     edge     -> Microsoft's cloud neural voices (en-GB-SoniaNeural &c): saved to
-                mp3 and played with playsound==1.2.2. Needs network + the two
-                optional deps. The "sounds better" opt-in.
+                mp3 and played by Windows itself (winmm MCI). Needs network +
+                the optional edge-tts. The "sounds better" opt-in.
 
 WHY A DETACHED SUBPROCESS PER UTTERANCE, not an in-process call: the whole
-reason OpenBolt's edge+playsound attempt kept throwing MCI error 263 is that
-playsound/winmm wants its own process and message context; called from the
+reason OpenBolt's edge playback attempt kept throwing MCI error 263 is that
+winmm wants its own process and message context; called from the
 app's thread it fails silently. pyttsx3's runAndWait() would likewise block the
 Textual event loop. Each local utterance is a fire-and-forget child that owns
 its audio handle and dies when the clip ends — Popen returns immediately.
@@ -23,7 +23,7 @@ Remote dispatch instead waits briefly for the Voice API acknowledgement.
 from __future__ import annotations
 
 import importlib.util
-from litetui import litesuite_tts, optional_python
+from litetui import litesuite_tts, optional_python, voice_install
 import os
 import subprocess
 import sys
@@ -93,12 +93,12 @@ def _has(module: str) -> bool:
 
 def available_engines() -> list[str]:
     """The engines this install can actually run right now. pyttsx3 needs its
-    package; edge needs BOTH edge_tts and playsound. The tab greys out what is
+    package; edge needs edge_tts. The tab greys out what is
     missing rather than offering an engine that will fail silently in a child."""
     out: list[str] = []
     if optional_python.resolve("pyttsx3"):
         out.append("pyttsx3")
-    if optional_python.resolve("edge_tts", "playsound"):
+    if voice_install.resolve("edge_tts"):
         out.append("edge")
     return out
 
@@ -147,13 +147,25 @@ e.runAndWait()
 """
 
 _EDGE_CHILD = """\
-import asyncio, tempfile, time, pathlib, edge_tts
-from playsound import playsound
+import asyncio, ctypes, shutil, subprocess, sys, tempfile, time, pathlib, edge_tts
+def play(path):
+    if sys.platform != 'win32':
+        mac = shutil.which('afplay')
+        subprocess.run([mac, path] if mac else ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet', path], check=True)
+        return
+    mci = ctypes.windll.winmm.mciSendStringW
+    if mci(f'open "{{path}}" type mpegvideo alias lt', None, 0, None):
+        raise OSError('Windows cannot open the clip')
+    try:
+        if mci('play lt wait', None, 0, None):
+            raise OSError('Windows cannot play the clip')
+    finally:
+        mci('close lt', None, 0, None)
 async def go():
     o = pathlib.Path(tempfile.gettempdir()) / f'lt_tts_{{int(time.time()*1000)}}.mp3'
     await edge_tts.Communicate({text!r}, voice={voice!r}, rate='+0%').save(str(o))
     try:
-        playsound(str(o), block=True)
+        play(str(o))
     finally:
         o.unlink(missing_ok=True)
 asyncio.run(go())
@@ -175,7 +187,7 @@ def speak(text: str, *, engine: str = "pyttsx3", voice: str | None = None, timeo
         result = litesuite_tts.speak(text)
         if result is not None:
             return result
-    executable = optional_python.resolve(*(("edge_tts", "playsound") if engine == "edge" else ("pyttsx3",)))
+    executable = voice_install.resolve("edge_tts") if engine == "edge" else optional_python.resolve("pyttsx3")
     if not executable:
         return False
     if engine == "edge":

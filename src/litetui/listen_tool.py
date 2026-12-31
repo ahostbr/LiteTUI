@@ -214,7 +214,7 @@ def _check_not_silent(wav: Path) -> str | None:
     print(f"[listen] peak level {peak:.1f} dB")
     if peak < SILENCE_DB:
         return (f"[listen] input is digital silence (peak {peak:.1f} dB < "
-                f"{SILENCE_DB} dB) — nothing to hear. No seat swap performed.")
+                f"{SILENCE_DB} dB) — nothing to hear. No model swap performed.")
     return None
 
 

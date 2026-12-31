@@ -63,6 +63,7 @@ DENY = "deny"
 
 INTERACTIVE = "interactive"
 STRICT = "strict"
+ASK = "ask"
 AUTONOMOUS = "autonomous"
 #: PROFILE_NAMES is DERIVED from PROFILES, below — see the note there. It used
 #: to be a hand-written tuple here, which meant the same set of profiles was
@@ -115,6 +116,8 @@ class ToolProfile:
     #: adding a profile cannot produce an option with no explanation, because
     #: there is no second list to forget to update.
     summary: str = ""
+    #: The level in plain words, for the line at the bottom of the screen.
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,16 @@ class PolicyDecision:
         return self.action == CONFIRM
 
 
+# Ryan 2026-12-30: a new customer is asked before a command, before a file is
+# changed or deleted, and before anything leaves the PC. Reading is not asked.
+ASK_PROFILE = ToolProfile(
+    ASK,
+    allow=frozenset({READ_ONLY, SELF_STORE}),
+    confirm=frozenset(CAPABILITIES - {READ_ONLY, SELF_STORE}),
+    summary="asks before a command, before changing or deleting a file, and before anything leaves this PC",
+    label="asks first",
+)
+
 # T0116: default/interactive asks only for destructive shell actions. Read-only
 # ordinary commands and program launches never ask merely because of their
 # executable's location. Undeclared MCP effects retain their separate gate.
@@ -146,6 +159,7 @@ INTERACTIVE_PROFILE = ToolProfile(
     allow=frozenset(CAPABILITIES - {DESTRUCTIVE_IRREVERSIBLE}),
     confirm=frozenset({DESTRUCTIVE_IRREVERSIBLE}),
     summary="ordinary read-only commands never ask; destructive actions and rare/unrepresented shell forms ask",
+    label="asks if dangerous",
 )
 
 # Strict supervision confirms every sensitive action, including ordinary
@@ -162,6 +176,7 @@ STRICT_PROFILE = ToolProfile(
         DESTRUCTIVE_IRREVERSIBLE,
     }),
     summary="extra human-selected supervision: confirms even read-only commands and sensitive actions",
+    label="asks before changes",
 )
 
 #: Everything, unattended, no questions. The point of the row: the user killed his
@@ -189,7 +204,8 @@ AUTONOMOUS_PROFILE = ToolProfile(
     # No em dash: the label is rendered as "<name> — <summary>", so a dash here
     # produces "autonomous — never asks — every capability", which reads as two
     # separate clauses bolted together.
-    summary="every capability, unattended, never asks",
+    summary="runs commands and changes files on its own without asking; its delete tool still asks",
+    label="acts without asking",
 )
 
 #: 🔴 THE ONE SOURCE OF PROFILES. Everything else is derived from it.
@@ -212,6 +228,7 @@ AUTONOMOUS_PROFILE = ToolProfile(
 #: to interactive (settings._selectable_profile); a turn nobody is watching keeps
 #: its profile and only its CONFIRMs are refused (UNATTENDED_SOURCES).
 PROFILES = {
+    ASK: ASK_PROFILE,
     STRICT: STRICT_PROFILE,
     INTERACTIVE: INTERACTIVE_PROFILE,
     AUTONOMOUS: AUTONOMOUS_PROFILE,

@@ -51,6 +51,8 @@ settings.json
 # Live runtime state at the repo root — same class as settings.json's
 # carve-out. A `git add -A` must never commit a user's schedule.
 jobs.json
+last_used.json
+last_used.json.lock
 
 # The skills index cache. Regenerated at boot and by `/skills refresh`, so it
 # is per-machine state, not source — but it lands INSIDE skills/, which holds

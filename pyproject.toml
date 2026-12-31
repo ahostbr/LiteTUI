@@ -14,36 +14,39 @@ name = "litetui"
 # installed distribution got a version that was 20 minor releases stale.
 # src/version.py is the single source; see [tool.setuptools.dynamic] below.
 dynamic = ["version"]
-description = "TUI chat client for LM Studio with image support"
+description = "Terminal chat with a local model (LM Studio, llama.cpp, Basalt) or a hosted one, with tools"
 readme = "README.md"
 requires-python = ">=3.11"
+# Upper bounds: a new major version of any of these could break an installed LiteTUI without us changing a line.
 dependencies = [
-    "textual>=0.89.0",
-    "openai>=1.0.0",
-    "httpx>=0.28.1",
-    "Pillow>=10.0.0",
+    "textual>=0.89.0,<9",
+    "openai>=1.0.0,<3",
+    "httpx>=0.28.1,<1",
+    "Pillow>=10.0.0,<14",
     # Real machine counters for the default-on footer task manager.
-    "psutil>=5.9",
+    "psutil>=5.9,<8",
     # In-sidebar image viewer: paints pasted/staged images as real pixels (sixel /
     # kitty TGP / half-cell / unicode). Only new dep for that feature — its own
     # requires are pillow + rich, already above.
-    "textual-image>=0.12.0",
+    # The tested versions: console_reply.py replaces a private reader in it.
+    "textual-image==0.12.0; python_version < '3.12'",
+    "textual-image==0.14.0; python_version >= '3.12'",
     # LM Studio control plane (load/unload/ttl) — chat stays on openai's
     # OpenAI-compat client for BOTH backends; the SDK is control-only.
-    "lmstudio>=1.5.0",
+    "lmstudio>=1.5.0,<2",
     # Chrome-bridge relay (tools/chrome-bridge/bridge.py): WS server on
     # 127.0.0.1:7461, extension scripts attach via 7462; uses the websockets
     # asyncio client+server API (floor >=15). Was hand-installed only - a fresh
     # venv built from this file would lack it and the chrome tool dies with an
     # unexplained ModuleNotFoundError.
-    "websockets>=15",
+    "websockets>=15,<18",
     # TTS-out (Voice tab): pyttsx3 drives Windows SAPI directly — offline, no
     # download, no MCI/playsound. The default engine, so it ships as a core dep.
-    # The optional "edge" engine's edge-tts + playsound are NOT pinned here:
+    # The optional "edge" engine's edge-tts is NOT pinned here (voice_install.py pins it):
     # they are a cloud opt-in the Voice tab installs on demand.
-    "pyttsx3>=2.9",
+    "pyttsx3>=2.9,<3",
     # Makes a downloaded Basalt's .venv (basalt_installer), fetching a Python when the PC has none.
-    "uv>=0.9",
+    "uv>=0.9,<1",
 ]
 
 [project.scripts]
@@ -100,7 +103,7 @@ where = ["src"]
 # .py files, and an installed litetui crashes on first launch — harness.py's
 # module-level tool_schemas.load("harness") hits a FileNotFoundError because
 # tools/*.json was never in the zip (the repo-root fallback is not there either).
-litetui = ["schemas/*.json", "prompts/*.md", "data/*.json", "PI_NOTICE.txt", "assets/*.wav"]
+litetui = ["schemas/*.json", "prompts/*.md", "data/*.json", "data/*.lock.txt", "PI_NOTICE.txt", "assets/*.wav"]
 
 [tool.setuptools.dynamic]
 version = { attr = "litetui.version.__version__" }

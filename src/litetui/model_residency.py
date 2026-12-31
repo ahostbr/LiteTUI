@@ -60,12 +60,19 @@ def resident_models(app: Any) -> tuple[set[str], bool]:
     remote = bool(getattr(backend, "remote", False))
     rows = getattr(app, "model_rows", {}) or {}
     if backend is not None and not remote:
+        from litetui.llm_backend import BackendError
+
         resident = getattr(backend, "loaded_models", None)
         listing = getattr(backend, "list_models", None)
-        if resident is not None:
-            return {m for m in resident() if m}, remote
-        if listing is not None and not _loop_running():
-            return {r.key for r in asyncio.run(listing()) if r.loaded}, remote
+        # No server, or an address that is none: nothing is loaded. Asking must never end the app
+        # (2.0.1 did, on /settings, on every PC without LM Studio running).
+        try:
+            if resident is not None:
+                return {m for m in resident() if m}, remote
+            if listing is not None and not _loop_running():
+                return {r.key for r in asyncio.run(listing()) if r.loaded}, remote
+        except BackendError:
+            return set(), remote
     return {key for key, row in rows.items() if getattr(row, "loaded", False)}, remote
 
 

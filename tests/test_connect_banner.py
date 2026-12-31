@@ -1,29 +1,7 @@
-"""The "using X" banner must name the model that is ACTUALLY answering you.
+"""What `_connect` does when the listing has, or lacks, the model the window wants.
 
-WHAT HAPPENED (D4). `_connect` printed
-
-    Default model 'X' is not being served — using {self.available_models[0]!r}
-
-*before* the pick had happened, and it named `available_models[0]` — a second,
-parallel copy of a decision the pick logic makes differently. The pick prefers a
-LOADED model (`loaded[0] if loaded else available_models[0]`), and it leaves an
-already-valid `self.model_id` alone entirely. Whenever either of those applies,
-the line the user reads is a lie about which model is serving them.
-
-The negative control is the whole test. A fixture where `available_models[0]`
-and the pick HAPPEN to be the same model cannot fail, and therefore proves
-nothing — so every case below is built so the two DIFFER, and each asserts the
-difference actually holds before asserting the banner.
-
-Properties, each with a control:
-  1. A cold model first in the listing, a warm one second: the pick is the warm
-     one, so the banner must say the warm one.
-  2. A model_id already chosen (mid-session /model, then a reconnect) survives
-     the pick, so the banner must say IT — not the head of the listing.
-  3. Control: when the head of the listing genuinely IS the pick, the banner
-     still names it. Guards against "fixing" this by deleting the banner.
-  4. Control: a default that IS being served prints no banner at all. Guards
-     against a fix that makes the banner unconditional.
+A saved model the backend no longer lists is said in one sentence and never replaced
+(Ryan 2026-12-30; before that the first loaded or listed model was taken).
 """
 
 from __future__ import annotations
@@ -116,78 +94,29 @@ async def _connect(a, pilot) -> None:
             break
 
 
-def _banner(a) -> str:
-    hits = [s for s in a.said if "is not being served" in s]
-    assert len(hits) == 1, f"expected exactly one 'not being served' banner, got {hits}"
-    return hits[0]
-
-
-# ── 1. the pick prefers a LOADED model; the banner must follow it ──────────
+# ── 1-3. a saved model the listing lacks is never swapped (Ryan 2026-12-30) ──
 
 @pytest.mark.asyncio
-async def test_banner_names_the_loaded_pick_not_the_head_of_the_listing():
-    a = _app(
-        _rows(("cold/first", False), ("warm/second", True)),
-        default_model="ghost/not-served",
-    )
+@pytest.mark.parametrize("specs, surviving", [
+    ((("cold/first", False), ("warm/second", True)), ""),
+    ((("alpha/one", True), ("beta/two", True)), "beta/two"),
+    ((("only/one", False),), ""),
+])
+async def test_a_missing_saved_model_is_said_and_never_swapped(specs, surviving):
+    a = _app(_rows(*specs), model_id=surviving, default_model="ghost/not-served")
     async with a.run_test() as pilot:
-        await _connect(a, pilot)
+        for _ in range(60):
+            await pilot.pause()
+            await asyncio.sleep(0.01)
+            if a._connect_settled:
+                break
+        saved = a._agent_session.authority.model
 
-    # The control: the two candidates must actually DIFFER, or this test is
-    # incapable of failing and proves nothing.
-    assert a.available_models[0] == "cold/first"
-    assert a.model_id == "warm/second", (
-        "precondition broken: the pick must prefer the loaded model"
-    )
-
-    b = _banner(a)
-    assert "'warm/second'" in b, f"banner must name what is serving: {b!r}"
-    assert "cold/first" not in b, f"banner named a model nobody picked: {b!r}"
-
-
-# ── 2. an already-valid model_id survives the pick — the banner must too ───
-
-@pytest.mark.asyncio
-async def test_banner_names_a_surviving_model_id_not_the_head_of_the_listing():
-    """A mid-session /model switch, then a reconnect. `pin_default_model` is
-    off, so the pick block does not fire and `model_id` is untouched."""
-    a = _app(
-        _rows(("alpha/one", True), ("beta/two", True)),
-        model_id="beta/two",
-        default_model="ghost/not-served",
-        pin_default_model=False,
-    )
-    async with a.run_test() as pilot:
-        await _connect(a, pilot)
-
-    assert a.available_models[0] == "alpha/one"
-    assert a.model_id == "beta/two", (
-        "precondition broken: a valid model_id must survive connect"
-    )
-
-    b = _banner(a)
-    assert "'beta/two'" in b, f"banner must name what is serving: {b!r}"
-    assert "alpha/one" not in b, f"banner named a model nobody picked: {b!r}"
-
-
-# ── 3. control: when the head IS the pick, the banner still speaks ─────────
-
-@pytest.mark.asyncio
-async def test_banner_still_fires_when_the_head_happens_to_be_the_pick():
-    """Deleting the banner would satisfy tests 1 and 2. It must not satisfy
-    this one."""
-    a = _app(
-        _rows(("only/one", False)),
-        default_model="ghost/not-served",
-    )
-    async with a.run_test() as pilot:
-        await _connect(a, pilot)
-
-    assert a.model_id == "only/one"
-    b = _banner(a)
-    assert "'ghost/not-served'" in b, f"banner must name the missing default: {b!r}"
-    assert "'only/one'" in b, f"banner must name the pick: {b!r}"
-
+    assert a.model_id == ""
+    assert saved == "ghost/not-served"
+    assert [s for s in a.said if "is not in" in s] == [
+        "ghost/not-served is not in lmstudio's list. Choose a model with /model."]
+    assert not [s for s in a.said if "Connected — model:" in s]
 
 # ── 4. control: a default that IS served prints nothing ────────────────────
 

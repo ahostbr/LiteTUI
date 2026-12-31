@@ -174,16 +174,20 @@ class TestTheRule:
         assert second_instance.needs_vram_confirmation(
             sibling="OpenBolt", already_loaded=True) is False
 
-    def test_a_DIFFERENT_model_beside_a_sibling_is_the_one_case_that_prompts(self) -> None:
-        assert second_instance.needs_vram_confirmation(
-            sibling="OpenBolt", already_loaded=False) is True
+    def test_a_DIFFERENT_model_that_does_not_fit_beside_a_sibling_is_the_one_case_that_prompts(self) -> None:
+        def asks(need, free):
+            return second_instance.needs_vram_confirmation(
+                sibling="OpenBolt", already_loaded=False, need_mib=need, free_mib=free)
+        assert asks(20000, 8000) is True
+        assert asks(8000, 20000) is False
+        assert asks(None, 100) is False, "unknown need: load, the engine's refusal is the answer"
 
 
 class TestWhatItSays:
     def test_the_hot_load_warning_names_the_sibling_the_model_and_the_cost(self) -> None:
-        t = second_instance.warning_text("OpenBolt", "qwen/qwen3-8b")
+        t = second_instance.warning_text("OpenBolt", "qwen/qwen3-8b", need_mib=5120, free_mib=2048)
         assert "OpenBolt" in t and "qwen/qwen3-8b" in t
-        assert "VRAM" in t and "OOM" in t
+        assert "5.0 GB" in t and "2.0 GB" in t
 
     def test_the_RESTART_warning_is_a_different_sentence_not_a_louder_one(self) -> None:
         """A hot load costs VRAM; a preset regen costs the other instance its
@@ -347,3 +351,29 @@ def test_EVERY_public_load_entry_point_GOES_THROUGH_THE_GUARD() -> None:
 
     # The validity gate: an empty sweep would satisfy the loop above.
     assert len(checked) == 4, checked
+
+
+@pytest.mark.parametrize("need, free, asks", [(2000, 30000, False), (None, 500, False), (2000, None, False),
+                                               (20000, 8000, True)])
+@pytest.mark.asyncio
+async def test_another_window_alone_is_no_reason_to_ask(need, free, asks, registry, monkeypatch) -> None:
+    """Ryan, 30 December: only real out of memory, no imagined ones."""
+    from types import SimpleNamespace
+
+    from litetui import strata_engine
+    from litetui.app import LiteTUI
+
+    registry("22222222-2222-2222-2222-222222222222", pid=4242, name="Sibling", live=True)
+    monkeypatch.setattr(strata_engine, "gpu_memory_mib", lambda: None if free is None else (free, 32000))
+    said = []
+
+    async def not_loaded(_model):
+        return (None, "llm", False)
+
+    app = SimpleNamespace(seat=SimpleNamespace(agent_id=SELF_ID), _rpc=True, _gui_rpc_enabled=False,
+                          _system=said.append, _rpc_emit=lambda event: None,
+                          backend=SimpleNamespace(model_info=not_loaded, load_size_mib=lambda _model: need))
+    assert await LiteTUI._vram_gate_allows(app, "local-model") is (not asks)
+    assert bool(said) is asks
+    if asks:
+        assert "19.5 GB" in said[0] and "7.8 GB" in said[0]

@@ -100,7 +100,7 @@ def test_partial_declaration_enables_only_declared_server(tmp_path):
 @pytest.mark.parametrize("content", ["broken", "[]", '{"mcpServers":[]}'])
 def test_bad_json_fails_closed_with_path_diagnostic(tmp_path, content):
     (tmp_path / ".mcp.json").write_text(content)
-    with pytest.warns(RuntimeWarning, match="cannot load project MCP config; SOTS disabled"):
+    with pytest.warns(RuntimeWarning, match="cannot load project MCP config; project tools are off"):
         assert all(o.endswith("enabled=false") for o in config_overrides(tmp_path))
 
 

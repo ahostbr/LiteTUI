@@ -44,6 +44,18 @@ class _LaunchParser(argparse.ArgumentParser):
         super().error(message)
 
 
+#: Calls whose output another program reads, or that answer and end at once.
+_ANSWERS_AND_ENDS = {"--rpc", "--help", "-h", "prompt", "--capabilities", "--settings-schema", "--set-settings",
+                     "--engine-status", "--list-models", "--litebench-info", "--export-conversation"}
+
+
+def _say_starting() -> None:
+    """One line before the heavy imports: a first start compiles thousands of files (seconds, on some PCs
+    most of a minute), and a black window that says nothing gets closed."""
+    if sys.stdout is not None and sys.stdout.isatty() and not _ANSWERS_AND_ENDS & set(sys.argv[1:]):
+        print("LiteTUI is starting. The first time takes a little longer.", flush=True)
+
+
 def main() -> None:
     # Fast path for probes: --version / -V print and exit before app.py (and its
     # Textual import) is ever loaded.
@@ -52,6 +64,8 @@ def main() -> None:
 
         print(f"litetui {__version__}")
         return
+
+    _say_starting()
 
     # Before anything reads settings or conversations; no import of litetui.paths in it.
     from litetui.data_home import bring_over_at_start
@@ -285,7 +299,8 @@ def main() -> None:
                                          backend=args.backend, model=args.model,
                                          thinking_level=args.reasoning_effort or args.thinking_level,
                                          notice=lambda text: print(text, file=sys.stderr),
-                                         strict_name=bool(owner_name))
+                                         strict_name=bool(owner_name),
+                                         plain=not (args.rpc or bench or owner_name))
             except (ValueError, OSError) as exc:
                 refused(exc)  # under --owner the name is the point: never open another home
         if args.agent or args.create_agent:
@@ -370,6 +385,8 @@ def main() -> None:
             os.dup2(sys.stderr.fileno(), 1)
             app.run(headless=True)
         else:
+            from litetui import console_watch
+            console_watch.start(app)  # a window that is gone takes the process with it
             app.run()
             relaunch = getattr(app, '_relaunch_argv', None)
     finally:

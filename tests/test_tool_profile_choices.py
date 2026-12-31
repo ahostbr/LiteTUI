@@ -67,7 +67,7 @@ def test_the_dropdown_is_ordered_by_ascending_authority():
     entirely ("remove scheduled completely it makes no sense to me"); the
     ordering principle is unchanged and the scale is simply shorter.
     """
-    assert [v for _l, v in tool_profile_choices()] == ["strict", INTERACTIVE, AUTONOMOUS]
+    assert [v for _l, v in tool_profile_choices()] == ["ask", "strict", INTERACTIVE, AUTONOMOUS]
 
 
 def test_no_label_renders_a_double_separator():

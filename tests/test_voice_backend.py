@@ -1,5 +1,6 @@
 """voice_backend — the TTS-out core. Pure parts asserted directly; speak()'s
 launch is checked with a stubbed Popen so the suite never makes a sound."""
+import sys
 from litetui import voice_backend as v
 
 
@@ -50,6 +51,17 @@ def test_speak_is_false_when_engine_unavailable(monkeypatch):
     monkeypatch.setattr(v.subprocess, "Popen",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("launched!")))
     assert v.speak("hi", engine="edge", litesuite_first=False) is False
+
+
+def test_the_edge_child_needs_only_edge_tts(monkeypatch):
+    # playsound is a source package (its setup.py runs at install): Windows plays the clip itself.
+    asked, grabbed = [], {}
+    monkeypatch.setattr(v.optional_python, "resolve", lambda *modules: asked.append(modules) or sys.executable)
+    monkeypatch.setattr(v.subprocess, "Popen", _capture(grabbed))
+    assert v.speak("hi", engine="edge", litesuite_first=False) is True
+    assert asked == [("edge_tts",)]
+    assert "playsound" not in grabbed["src"] and "mciSendStringW" in grabbed["src"]
+    compile(grabbed["src"], "<child>", "exec")
 
 
 def test_a_quote_in_the_text_cannot_break_the_child(monkeypatch):

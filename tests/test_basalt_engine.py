@@ -643,6 +643,21 @@ def test_the_context_setting_is_a_wish_and_the_models_own_maximum_is_the_limit(t
         sent()
 
 
+def test_a_context_picked_for_the_model_beats_the_packs_file(tmp_path):
+    """Ryan 2026-12-29: 500,000 picked in /model, 150,000 in the pack's file, and the engine got 150,000."""
+    from litetui import context_choice
+    from litetui.settings import Settings
+    pack = tmp_path / "big.basalt"
+    _pack_with_arch(pack, "deepseek41")
+    eng.model_defaults_path(pack).write_text(
+        '{"version": 1, "settings": {"max-context": 150000, "spec": 3}}', encoding="utf-8")
+    settings = Settings(basalt_config=str(pack), basalt_max_context=32000)
+    assert eng.run_config(settings, pack, 8091)["models"][0]["max-context"] == 150000     # nothing picked: the file
+    settings = context_choice.settings_after(settings, "basalt", eng.model_name(pack), 500000)
+    sent = eng.run_config(settings, pack, 8091)["models"][0]
+    assert sent["max-context"] == 500000 and sent["spec"] == 3
+
+
 @pytest.mark.parametrize("kind", ["linear", "yarn"])
 def test_rope_scaling_goes_past_the_trained_context_on_purpose(tmp_path, kind):
     settings, (pack,) = _install(tmp_path, "m")

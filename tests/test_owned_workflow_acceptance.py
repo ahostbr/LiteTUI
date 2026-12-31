@@ -49,19 +49,27 @@ def test_actual_cli_fresh_then_contended_ordinary_owns_exact_homes(cli_world, mo
     assert not (root / '.convos').exists()
 
 
-@pytest.mark.parametrize('flag,value', [('--backend','claude'),('--model','wrong'),('--thinking-level','low')])
-def test_actual_cli_existing_ordinary_divergent_flag_refuses_unchanged(cli_world, monkeypatch, flag, value):
+@pytest.mark.parametrize('flag,value,expected', [
+    ('--backend','claude',('claude',None,'high')),
+    ('--model','other',('codex','other','high')),
+    ('--thinking-level','low',('codex','fixture','low')),
+])
+def test_actual_cli_existing_ordinary_divergent_flag_wins_and_is_saved(cli_world, monkeypatch, flag, value, expected):
+    # Ryan 2026-12-30: in a plain window the command line comes first. --agent still refuses (below).
     root, cfg, seen = cli_world
     with ordinary(root, cfg) as session:
         home = session.memory_root
     before = (home / 'settings.json').read_bytes()
     with pytest.raises(SystemExit) as exc:
-        invoke(monkeypatch, flag, value)
+        invoke(monkeypatch, '--agent', 'LiteTUI', flag, value)
     assert exc.value.code == 2 and seen == []
     assert (home / 'settings.json').read_bytes() == before
+    invoke(monkeypatch, flag, value)
+    authority = seen[-1][0]
+    assert (authority.backend, authority.model, authority.thinking_level) == expected
     assert not (root / '.convos').exists()
-    with acquire(root, 'LiteTUI'):
-        pass
+    with acquire(root, 'LiteTUI') as reopened:
+        assert reopened.authority == authority
 
 
 def test_actual_cli_fresh_flags_and_existing_matching_flags(cli_world, monkeypatch):

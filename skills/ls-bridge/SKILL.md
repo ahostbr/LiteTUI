@@ -11,9 +11,6 @@ every pane on the canvas — terminals, browsers, editor, media. Use it instead
 of guessing what is on screen or reaching for desktop automation when a route
 exists.
 
-Source of truth in your LiteSuite checkout: `apps/desktop/src/litesuite/services/agent-bridge.ts`
-— if a call misbehaves, read the handler before retrying blindly.
-
 ## Auth (every request)
 
 Bearer token from `~/.litesuite/bridge-token` — 64 hex chars, **regenerated on

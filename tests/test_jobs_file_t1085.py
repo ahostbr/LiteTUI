@@ -293,8 +293,8 @@ async def test_ryans_manual_autonomy_choice_is_not_capped(tmp_path, monkeypatch)
     a.model_id = "a-model"
     a._connect = lambda: None
     a._fetch_ctx_window = lambda: None
-    a.settings.tool_policy_profile = tool_policy.STRICT
-    a._active_tool_profile = tool_policy.STRICT
+    a.settings.tool_policy_profile = tool_policy.ASK  # one press from autonomous
+    a._active_tool_profile = tool_policy.ASK
     saved = []
     monkeypatch.setattr(m.settings_runtime, "persist_or_raise",
                         lambda app, settings: saved.append(settings.tool_policy_profile))

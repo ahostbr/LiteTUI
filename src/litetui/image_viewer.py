@@ -150,6 +150,25 @@ def _probe_sixel_da1(timeout: float = 0.3) -> "bool | None":
         return None  # unreadable / timeout / unexpected: keep the env choice
 
 
+def _half_blocks_unasked() -> Any:
+    """Half-block pictures without one question to the terminal: a textual-image whose reader
+    we cannot bound could block the start until a key is pressed."""
+    try:
+        from textual_image._terminal import CellSize, get_cell_size
+
+        get_cell_size.__dict__["_result"] = CellSize(10, 20)
+        stdout, sys.__stdout__ = sys.__stdout__, None  # no terminal: the import-time probes are skipped
+        try:
+            from textual_image import widget as ti_widget
+        finally:
+            sys.__stdout__ = stdout
+    except Exception:
+        return None
+    _BACKEND_INFO.update(backend="halfcell", klass=ti_widget.HalfcellImage.__name__)
+    _log_backend_init()
+    return ti_widget.HalfcellImage
+
+
 def init_image_backend() -> Any:
     """Bind the env-selected render widget class and seed textual-image's
     cell-size cache. Call ONCE before the Textual app takes the terminal
@@ -174,6 +193,14 @@ def init_image_backend() -> Any:
         import textual_image  # noqa: F401 — same guard as open_image_viewer
     except Exception:
         return None
+
+    # Before any terminal query: textual-image's Windows reader can block on a
+    # characterless console event (focus, resize, key-up). See console_reply.py.
+    from litetui.console_reply import use_real_deadline
+
+    if not use_real_deadline():
+        _IMAGE_WIDGET_CLS = _half_blocks_unasked()
+        return _IMAGE_WIDGET_CLS
 
     from textual_image._terminal import CellSize, get_cell_size
 

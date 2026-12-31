@@ -33,6 +33,8 @@ from litetui.steady_input import HostedInput
 #: A typo guard, not a VRAM model (see plugins/model_switch.CTX_TYPO_CEILING for why no per-model maximum).
 CTX_FLOOR = 512
 CTX_CEILING = 1 << 20
+#: A window that holds LiteTUI's first request (about 12,000 tokens) and a real talk after it.
+FITS = 32768
 
 #: backend -> the Settings field that backend reads its context length from.
 MAIN_KEY = {
@@ -70,6 +72,34 @@ def suggestion(settings, backend: str, model_key: str) -> int | None:
     key = main_key(backend)
     value = getattr(settings, key, None) if key else None
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def fitting(app, backend: str, model_key: str) -> int | None:
+    """The size to offer when the server would otherwise load `model_key` with less than FITS, or in a way
+    LiteTUI cannot see. None where nothing is loaded by us, or it is loaded big enough already."""
+    if backend not in ("lmstudio", "llamacpp") or getattr(app.backend, "attached", False):
+        return None
+    read = getattr(app.backend, "_model_info_sync", None)
+    try:
+        info = read(model_key) if read else None
+    except Exception:  # noqa: BLE001 - an unreadable server: offer the size that works
+        info = None
+    window, loaded = (info[0], info[2]) if info else (None, False)
+    if loaded and window and window >= FITS:
+        return None
+    return min(FITS, window) if window and not loaded else FITS  # not loaded: the number is the model's ceiling
+
+
+def loaded_window(app, backend: str, model_key: str) -> int | None:
+    """The size a local server is serving `model_key` with right now; None where it is not loaded."""
+    if backend not in ("lmstudio", "llamacpp"):
+        return None
+    read = getattr(getattr(app, "backend", None), "_model_info_sync", None)
+    try:
+        info = read(model_key) if read else None
+    except Exception:  # noqa: BLE001 - an unreadable server: nothing is known to be loaded
+        return None
+    return info[0] if info and info[2] and info[0] else None
 
 
 def parse_context(text: str) -> int:
@@ -131,6 +161,9 @@ class ContextBody(Widget):
         self.query_one("#context-input", Input).value = str(state.get("text", ""))
 
     def _set(self) -> None:
+        if not self.query_one("#context-input", Input).value.strip():
+            close_dialog(self, None)  # Enter on an empty box: keep what the server has
+            return
         try:
             tokens = parse_context(self.query_one("#context-input", Input).value)
         except ValueError as exc:
@@ -169,6 +202,8 @@ class ContextScreen(ModalScreen[int | None]):
 def ask(app, backend: str, model_key: str, then: Callable[[int | None], None], *, label: str | None = None) -> None:
     """Ask for the context length of `model_key` on `backend`, then call `then(tokens or None)` exactly once.
 
+    A loaded model's box opens with the size it is loaded at, and leaving that number answers None.
+
     `then(None)` right away when there is nothing to ask: a backend with no context setting (hosted providers)
     or a headless session. Esc and "Keep current" also answer None.
     """
@@ -177,10 +212,17 @@ def ask(app, backend: str, model_key: str, then: Callable[[int | None], None], *
         return
     title = f"Context length for {label or model_key} (tokens)"
     last = remembered(app.settings, backend, model_key)
-    hint = ("Applies on the next /engine start; /engine restart applies it to a running engine." if backend in APPLIES_ON_ENGINE_START
-            else "The model is loaded at this size.")
-    if last:
+    now = loaded_window(app, backend, model_key)
+    if backend in APPLIES_ON_ENGINE_START:
+        hint = "Applies on the next /engine start; /engine restart applies it to a running engine."
+    elif not now:
+        hint = "The model is loaded at this size."
+    elif getattr(app.backend, "attached", False):
+        hint = f"Your server has it loaded with {now:,}. Start the server with another number to change that."
+    else:
+        hint = f"Loaded now with {now:,}. Another number loads it again when you press Set context."
+    if last and last != now:
         hint += f" Last used for this model: {last:,}."
-    value = suggestion(app.settings, backend, model_key)
+    value = now or suggestion(app.settings, backend, model_key) or fitting(app, backend, model_key)
     present_dialog(app, partial(ContextBody, title, hint, value), partial(ContextScreen, title, hint, value),
-                   then, what="context length")
+                   lambda tokens: then(None if now and tokens == now else tokens), what="context length")

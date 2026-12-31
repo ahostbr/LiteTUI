@@ -4,21 +4,39 @@ import pytest
 from litetui import voice_install
 
 
-def test_uv_targets_system_interpreter(monkeypatch):
-    monkeypatch.setattr("litetui.optional_python.install_target", lambda: "system-python")
-    monkeypatch.setattr(voice_install.shutil, 'which', lambda name: 'uv.exe')
-    assert voice_install.install_command() == ['uv.exe', 'pip', 'install', '--python', 'system-python', 'edge-tts', 'playsound==1.2.2']
+def test_nothing_is_installed_into_the_persons_python():
+    commands = voice_install.install_commands('voice-edge')
+    make, fetch = commands
+    assert make[1] == 'venv' and make[2] == str(voice_install.folder())
+    assert fetch[1:5] == ['pip', 'install', '--python', str(voice_install.interpreter())]
+    assert fetch[5:] == voice_install.locked('voice-edge')
 
 
-def test_pip_fallback_targets_system_interpreter(monkeypatch):
-    monkeypatch.setattr("litetui.optional_python.install_target", lambda: "system-python")
-    monkeypatch.setattr(voice_install.shutil, 'which', lambda name: None)
-    assert voice_install.install_command()[:4] == ['system-python', '-m', 'pip', 'install']
+def test_the_voice_folder_is_asked_first_and_only_by_voice(monkeypatch):
+    own = voice_install.interpreter()
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b'')
+    monkeypatch.setattr(voice_install.optional_python, 'supports', lambda exe, modules: exe == str(own))
+    monkeypatch.setattr(voice_install.optional_python, 'resolve', lambda *m: 'the-persons-python')
+    assert voice_install.resolve('edge_tts') == str(own)
+    monkeypatch.setattr(voice_install.optional_python, 'supports', lambda exe, modules: False)
+    assert voice_install.resolve('edge_tts') == 'the-persons-python'
+
+
+def test_remove_takes_the_voice_folder_and_nothing_else():
+    own = voice_install.interpreter()
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b'x' * 3_000_000)
+    beside = voice_install.folder().parent / 'keep.txt'
+    beside.write_text('mine', encoding='utf-8')
+    assert 'Removed' in voice_install.remove()
+    assert not voice_install.folder().exists() and beside.read_text(encoding='utf-8') == 'mine'
+    assert 'no voice folder' in voice_install.remove()
 
 
 def test_already_installed_does_not_run_installer(monkeypatch):
     monkeypatch.setattr(voice_install, 'edge_available', lambda: True)
-    monkeypatch.setattr(voice_install.subprocess, 'run', lambda *a, **k: pytest.fail('unnecessary install'))
+    monkeypatch.setattr('subprocess.run', lambda *a, **k: pytest.fail('unnecessary install'))
     assert 'already installed' in voice_install.install_edge()
 
 
@@ -26,11 +44,22 @@ def test_failure_reports_stderr(monkeypatch):
     monkeypatch.setattr(voice_install, 'edge_available', lambda: False)
     def fail(*args, **kwargs):
         raise subprocess.CalledProcessError(1, ['installer'], stderr='No module named pip')
-    monkeypatch.setattr(voice_install.subprocess, 'run', fail)
+    monkeypatch.setattr('subprocess.run', fail)
     assert 'No module named pip' in voice_install.install_edge()
 
 
 def test_success_requires_importable_dependencies(monkeypatch):
     monkeypatch.setattr(voice_install, 'edge_available', lambda: False)
-    monkeypatch.setattr(voice_install.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a[0], 0, '', ''))
+    monkeypatch.setattr('subprocess.run', lambda *a, **k: subprocess.CompletedProcess(a[0], 0, '', ''))
     assert 'not importable' in voice_install.install_edge()
+
+
+@pytest.mark.parametrize('name, pin', [('voice-edge', 'edge-tts==7.3.1'), ('voice-stt', 'faster-whisper==1.2.1')])
+def test_every_package_in_our_lists_is_pinned_and_checksummed(name, pin):
+    args = voice_install.locked(name)
+    assert '--require-hashes' in args and args[args.index('--only-binary') + 1] == ':all:'
+    with open(args[-1], encoding='utf-8') as listed:
+        entries = listed.read().replace('\\\n', ' ').splitlines()
+    packages = [line for line in entries if line and not line.startswith('#')]
+    assert any(line.startswith(pin) for line in packages)
+    assert all('==' in line and '--hash=sha256:' in line for line in packages), packages

@@ -96,7 +96,8 @@ def public_snapshot(snapshot: SettingsSnapshot, *, backend=None, backends=(), mo
                      for section in SETTINGS_SECTIONS],
         "fields": {field.name: {"label": field.label,
                                 "description": field.description,
-                                "keywords": list(field.keywords), "key": field.name}
+                                "keywords": list(field.keywords), "key": field.name,
+                                **({"path": field.path} if field.path else {})}
                    for section in SETTINGS_SECTIONS for field in section.fields
                    if field.name in fields},
     }

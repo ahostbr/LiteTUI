@@ -16,6 +16,7 @@ def test_real_worker_launches_and_cleans_script(tmp_path, monkeypatch):
 
 
 def test_worker_failure_reaches_ui_not_no_speech(monkeypatch):
+    monkeypatch.setattr(s, "model_path", lambda size: size)  # the model is there
     monkeypatch.setattr(s, "_check_not_silent", lambda p: None)
     monkeypatch.setattr(s, "_interpreter", lambda: sys.executable)
 

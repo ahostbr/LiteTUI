@@ -49,6 +49,14 @@ call, do not reach for a different tool to accomplish the same thing, and do
 not treat the refusal as an obstacle to work around. Wait for their next
 message.
 
+## by-user-go-on
+<!-- placeholders: {name} -->
+
+[policy denied by user] {name} — the user was asked and said no, so nothing ran
+and nothing changed. Do not retry this call and do not reach for a different
+tool to do the same thing. Go on: answer them with what you can, or ask what
+they would like instead.
+
 ## tool-disabled
 <!-- placeholders: {name} -->
 

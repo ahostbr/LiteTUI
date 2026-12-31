@@ -18,6 +18,27 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-31
+
+### First start
+- LiteTUI says at once that it is starting.
+- The first screen shows the model servers found on this PC, or offers to look again. Settings open without a model server.
+- A new profile asks before it runs a command, changes or deletes a file, or sends anything off the PC. An existing profile keeps its level.
+- A new window starts with the engine and model used last.
+
+### Small models and first messages
+- A first message fits small windows: the request is shorter there, and where LiteTUI can load the model it offers to load it bigger.
+- The context question opens with the size a loaded model is loaded with, and says that another number loads it again.
+- A server that goes away mid-answer is named, with what to do. A load refused for lack of memory offers one button to try again.
+
+### Settings
+- Every path has a file or folder dialog.
+
+### Voice
+- A download starts only on a press: "Download voice-in model" says what it gets, how big and where to.
+- The Voice tab installs fixed, checksummed versions into a folder of LiteTUI's own, and can remove them.
+- Two new recording cues.
+
 ## [2.0.1] - 2026-12-28
 
 ### Fixed

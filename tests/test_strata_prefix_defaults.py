@@ -3,7 +3,7 @@ sentence goes at the end, by default, through Settings.
 
 P1: `~/.litesuite/llm/strata/strata-uncensored_iq3_xxs.log` (engine 0.1.41) showed 224 full prompt
 re-reads, 2,260 s of 2,955 s prefill, each straight after a short card-summary side call
-(C:/Projects/.scratch/prefix-audit/REPORT.md §0, §3.1). Engine 0.1.41 parks a conversation only with
+(the prefix-cache audit, §0, §3.1). Engine 0.1.41 parks a conversation only with
 `--conversation-cache-mib N` ("default 0 = off", compiled help string), and LiteTUI never set it.
 
 P6: Strata's template writes the effort sentence at the top of the system turn, so a change of effort

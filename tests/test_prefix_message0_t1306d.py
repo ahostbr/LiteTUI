@@ -1,4 +1,4 @@
-"""T1306-D: message 0 and the tools array on a prefix-cache backend (audit C:/Projects/.scratch/prefix-audit/REPORT.md, P5 + P7).
+"""T1306-D: message 0 and the tools array on a prefix-cache backend (the prefix-cache audit, P5 + P7).
 
 P5. The DEFERRED_TOOLS names list in message 0 and the `tools` array were recomposed on every request, so the first
 `tool_search` hit, the first by-name call of a deferred tool, a lazy MCP server starting or a tool whose gate opened after

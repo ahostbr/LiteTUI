@@ -96,7 +96,7 @@ tighter._active_tool_profile = app_mod.tool_policy.AUTONOMOUS
 tighter_line = tighter.ctx_label_text.plain
 chk("75 columns keeps status and permission facts",
     all(field in tighter_line for field in ("OpenBolt", "think:high", "27%"))
-    and ">> autonomous on" in tighter.permission_label_text.plain
+    and ">> acts without asking" in tighter.permission_label_text.plain
     and "plan:off" in tighter.permission_label_text.plain)
 chk("context counts remain when the second line frees space", "ctx " in tighter_line)
 chk("75-column status fits its 74-cell label", tighter.ctx_label_text.cell_len <= 74)
@@ -113,7 +113,7 @@ for seat_name, width in (
     limit = width - 1
     chk(f"{seat_name!r} at {width} keeps status and permission facts",
         all(field in long_line for field in ("think:high", "27%", seat_name))
-        and ">> autonomous on" in long_seat.permission_label_text.plain
+        and ">> acts without asking" in long_seat.permission_label_text.plain
         and "plan:off" in long_seat.permission_label_text.plain)
     chk(f"{seat_name!r} at {width} retains its full name when it fits",
         seat_name in long_line)
@@ -138,7 +138,7 @@ chk("wide width leaves every configured field unchanged",
     all(field in wide_line for field in (
         "OpenBolt", "think:high", "4f3a1c9d",
         "ctx 27,000 / 100,000", "27%", "42.3 tok/s",
-    )) and ">> autonomous on" in wide.permission_label_text.plain
+    )) and ">> acts without asking" in wide.permission_label_text.plain
     and "plan:off" in wide.permission_label_text.plain)
 
 print("\n=== 🔴 an UNREGISTERED seat must not claim a name ===")

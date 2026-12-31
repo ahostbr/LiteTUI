@@ -38,7 +38,7 @@ from litetui.side_panel import await_subtree_composed, present_dialog, show_dial
 
 from litetui import llm_backend
 from litetui import model_residency, model_transport
-from litetui import litebench_mode
+from litetui import last_used, litebench_mode, window_offer
 from litetui import paths
 from litetui import tasks as tasks_mod
 from litetui import prompt_compiler
@@ -71,6 +71,7 @@ from litetui.textfmt import (  # noqa: F401  (re-exported for existing callers)
     load_prompt,
     memory_prompt,
     midturn_action,
+    reading_text,
     render_progress,
     thinking_header_text,
     tool_denied,
@@ -125,6 +126,7 @@ from litetui.turn_engine import (TurnEngine, side_call_reasoning_effort, unusabl
 from litetui import thinking_probe
 from litetui import themes as themes_mod
 from litetui.colorpicker import ColorPickerScreen  # noqa: F401 — CSS binds by class name
+from litetui import plain_start
 from litetui import tool_approval
 from litetui.tool_approval import ToolApprovalBody, ToolApprovalScreen
 from litetui import skills as skills_mod
@@ -142,6 +144,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 from textual.worker import WorkerState
 from textual import work, on
+import httpx
 from openai import AsyncOpenAI
 from rich.console import Console
 from rich.markdown import Markdown
@@ -464,6 +467,13 @@ def _plain_backend_error(e: BaseException, backend: object | None = None) -> str
             said = None
         if said:
             return said
+
+    # The server went away while the answer was streaming: httpx raises it raw.
+    if isinstance(e, httpx.RemoteProtocolError):
+        local = {"lmstudio": "LM Studio", "llamacpp": "The llama.cpp server"}.get(backend_name)
+        if local:
+            return f"{local} closed the connection in the middle of the answer. Start it again, then send."
+        return "The connection closed in the middle of the answer. Send your message again."
 
     if _connection_family(e):
         if backend_name == "lmstudio":
@@ -1284,6 +1294,23 @@ class LiteTUI(App):
         align-vertical: middle;
     }
 
+    .set-path {
+        height: auto;
+    }
+
+    .set-path Input {
+        width: 1fr;
+    }
+
+    .set-path Button {
+        min-width: 10;
+        margin-left: 1;
+    }
+
+    .set-wrong {
+        color: $warning;
+    }
+
     .set-subhead {
         color: $text-muted;
         text-style: bold;
@@ -1652,6 +1679,9 @@ class LiteTUI(App):
         self._owned_launch_error = None
         if agent_session is not None:
             from litetui.agent_launch_context import validate_execution
+            self._unplaced_model = None
+            if agent_session.authority.backend_unchosen:  # --model with no backend: named, not refused
+                self._unplaced_model, initial_model = initial_model, None
             validate_execution(agent_session, backend=initial_backend, model=initial_model,
                                thinking_level='off' if initial_thinking == 'none' else initial_thinking)
         super().__init__(**app_kwargs)
@@ -1709,12 +1739,13 @@ class LiteTUI(App):
         self._cli_convo_id = convo_id
         # Every knob, loaded once: defaults < settings.json < environment.
         self.settings: Settings = settings_mod.load()
+        self._plain_profile = settings_mod.plain_profile()  # before anything writes the file
         if agent_session is not None:
             from litetui.agent_launch_context import apply_settings
             apply_settings(agent_session, self.settings)
             authority = agent_session.authority
-            initial_backend, initial_model = authority.backend, authority.model
-            initial_thinking = authority.thinking_level
+            initial_backend = None if authority.backend_unchosen else authority.backend
+            initial_model, initial_thinking = authority.model, authority.thinking_level
             self._cli_initial_backend = initial_backend
             self._cli_initial_model = initial_model
             self._cli_thinking_level = initial_thinking
@@ -2304,6 +2335,11 @@ class LiteTUI(App):
         if not (self._brand_new_install() and self._should_ask_user_name()):
             return
         level = self._active_tool_profile
+        if level == tool_policy.ASK:
+            self._system("LiteTUI asks before it runs a command, changes or deletes a file, or sends anything "
+                         "off this PC. Press Shift+Tab for another level; the line at the bottom shows which one "
+                         "is on.")
+            return
         if tool_policy.stops_you(level):
             return
         self._system(f"Authority is {level}: LiteTUI changes files and runs commands without asking you; its "
@@ -3496,6 +3532,8 @@ class LiteTUI(App):
         """The tools a chat request advertises, kept so a compaction can send the SAME array (prefix cache)."""
         advert = getattr(self, "_tool_advert", None)
         self._last_chat_tools = advert.tools(self) if advert is not None else self._all_tools()
+        if getattr(self, "_request_mode", None) == "small":
+            self._last_chat_tools = [plain_start.trim(spec) for spec in self._last_chat_tools]
         return self._last_chat_tools
 
     def _all_tools(self) -> list[dict]:
@@ -3567,7 +3605,8 @@ class LiteTUI(App):
             active_agent_memory_root=(self._agent_session.memory_root
                                       if getattr(self, '_agent_session', None) is not None else None),
             active_owner_memory_dir=getattr(self, '_owner_memory_dir', None),
-            always_allow=frozenset(self.settings.tool_always_allow or ()),
+            always_allow=(frozenset(self.settings.tool_always_allow or ())
+                          | frozenset(getattr(self, '_session_allow', ()))),
             deny=frozenset(self.settings.tool_deny or ()),
             trusted_interpreters=getattr(self.settings, "tool_trusted_interpreters", ()),
             seat_name=getattr(getattr(self, "seat", None), "name", None),
@@ -3693,6 +3732,9 @@ class LiteTUI(App):
             # a screen dismissed without a value, and any future falsy answer.
             # ToolApproval.__bool__ is what keeps this line correct now that the
             # modal returns a tri-state instead of a bool.
+            # "Asks first": No means not this one. The model is told and goes on talking.
+            if not answer and not unanswered and decision.profile == tool_policy.ASK:
+                return tool_denied("by-user-go-on", app=self, name=name), False
             if not answer:
                 if not stop_on_denial:
                     return tool_denied("no-host" if unanswered else "by-user", app=self, name=name), False
@@ -3720,7 +3762,12 @@ class LiteTUI(App):
                     return tool_denied("no-host", app=self, name=name), False
                 self._stop_reason = f"[stopped — you denied {name}]"
                 return tool_denied("by-user", app=self, name=name), False
-            if answer.remember:
+            if answer.remember and decision.profile == tool_policy.ASK:
+                # "Always for this session": never written down, gone when LiteTUI closes.
+                if not hasattr(self, '_session_allow'):
+                    self._session_allow = set()
+                self._session_allow.add(tool_policy.rule_key(name, decision.capabilities))
+            elif answer.remember:
                 self._remember_tool_rule(name, decision.capabilities)
         return None
 
@@ -4556,6 +4603,7 @@ class LiteTUI(App):
         def private(key):
             return key.startswith("litetui_prompt_") or key in {"litetui_ordinary_text", "litetui_seat_text"}
         # T1355: a tool call cut off at the output limit is stored as the model wrote it and sent as `{}`.
+        messages = plain_start.apply(self, messages)
         return with_valid_tool_arguments([
             {k: v for k, v in message.items() if not private(k)} if any(map(private, message)) else message
             for message in messages])
@@ -5206,13 +5254,16 @@ class LiteTUI(App):
 
 
     def update_header(self) -> None:
+        if last_used.unchosen(self):
+            self.sub_title = "No model chosen"
+            return
         if self.tools_enabled:
             # COUNTED, not quoted. "tools:4" was a literal from when there
             # were exactly four, and it stayed 4 while view_image, chrome,
             # pccontrol, ask_user_question, skill, harness and the MCP set
-            # arrived — the header lied for weeks. _all_tools() is what the
-            # MODEL is offered, so the header now derives from the same list.
-            mode = f"tools:{len(self._all_tools())}"
+            # arrived — the header lied for weeks. The count is of what the
+            # MODEL is offered, "6 of 20" when the request is short.
+            mode = plain_start.title_tools(self)
         else:
             mode = "no tools"
         level = self.thinking_level or "default"
@@ -5423,6 +5474,9 @@ class LiteTUI(App):
                 self._system(f"[mic] voice-in needs {missing} — "
                              f"install it from Settings > Voice.")
                 return
+            if stt_backend.model_path(self.settings.stt_model) is None:
+                self._system(f"[mic] {stt_backend.not_here(self.settings.stt_model)}")
+                return
             self._mic_proc = stt_backend.record_start(self.settings.stt_mic or None)
             if self._mic_proc is None:
                 self._system("[mic] no microphone found — pick one in Settings > Voice.")
@@ -5444,8 +5498,7 @@ class LiteTUI(App):
             self.run_worker(lambda: self._transcribe_and_fill(wav), thread=True)
 
     def _play_cue(self, name: str) -> None:
-        """Short recording start/stop blip (reused from LiteSuite's warroom
-        cues, drone-spawn/despawn -> assets/rec-start.wav / rec-stop.wav).
+        """Short recording start/stop blip (assets/rec-*.wav, written by tools/make_cues.py).
         Best-effort and non-blocking: winsound plays SYNC inside a daemon
         thread, which keeps importlib's as_file path alive through playback
         (so it works from a zip install too) without stalling the UI thread.
@@ -6177,10 +6230,19 @@ class LiteTUI(App):
             # which asks rather than assumes. The cost of a needless question is
             # one click; the cost of a skipped one is somebody's OOM.
             already_loaded = False
+        need = free = None
+        if not already_loaded:
+            size = getattr(self.backend, "load_size_mib", None)
+            need = await asyncio.to_thread(size, model) if size else None
+            if need:
+                from litetui import strata_engine
+                card = await asyncio.to_thread(strata_engine.gpu_memory_mib)
+                free = card[0] if card else None
         if not second_instance.needs_vram_confirmation(
-            sibling=sibling, already_loaded=already_loaded
+            sibling=sibling, already_loaded=already_loaded, need_mib=need, free_mib=free
         ):
             return True
+        words = second_instance.warning_text(sibling, model, need_mib=need, free_mib=free)
 
         if self._rpc and getattr(self, "_gui_rpc_enabled", False):
             request_id = uuid.uuid4().hex
@@ -6188,8 +6250,7 @@ class LiteTUI(App):
             if pending is None:
                 self._gui_model_pending = pending = {}
             future = asyncio.get_running_loop().create_future()
-            details = {"model": model, "sibling": sibling,
-                       "message": second_instance.warning_text(sibling, model)}
+            details = {"model": model, "sibling": sibling, "message": words}
             pending[request_id] = {"future": future, "details": details}
             self._rpc_emit({"type": "model_load_requested", "request_id": request_id, **details})
             try:
@@ -6200,17 +6261,15 @@ class LiteTUI(App):
                 pending.pop(request_id, None)
 
         if self._rpc:
-            note = second_instance.refusal_text(sibling, model)
+            note = second_instance.refusal_text(sibling, model, need, free)
             self._system(note)
             self._rpc_emit({"type": "error", "error": note})
             return False
 
         answer = await show_dialog(
             self,
-            partial(vram_dialog.VramWarningBody,
-                    second_instance.warning_text(sibling, model)),
-            modal_factory=partial(vram_dialog.VramWarningScreen,
-                                  second_instance.warning_text(sibling, model)),
+            partial(vram_dialog.VramWarningBody, words),
+            modal_factory=partial(vram_dialog.VramWarningScreen, words),
         )
         if answer != vram_dialog.LOAD:
             self._system(f"Load cancelled — {model} was not loaded ({sibling} is running).")
@@ -6244,15 +6303,17 @@ class LiteTUI(App):
 
     # ── Connection ───────────────────────────────────────────────
 
-    def _offer_unchosen_model(self) -> None:
+    def _offer_unchosen_model(self, missing: bool = False) -> None:
         """Do not race onboarding/other modal composition with a second picker."""
         if (getattr(self, '_owned_storage_released', False) or not self.is_running
                 or self._rpc or getattr(self, '_unchosen_picker_offered', False)):
             return
         from litetui.agent_ownership import OwnershipError
         from litetui.agent_store import StoreError
+        if missing:  # kept for the retry after onboarding
+            self._unchosen_picker_missing = True
         try:
-            if self._agent_session.authority.model is not None:
+            if self._agent_session.authority.model is not None and not getattr(self, '_unchosen_picker_missing', False):
                 return
         except (OwnershipError, StoreError):
             return  # deferred callbacks cannot revive a released/stale capability
@@ -6274,6 +6335,12 @@ class LiteTUI(App):
         resume_path = getattr(self, "_startup_history_path", None)
         backend = self.backend
         conversation = self.conversation
+        if last_used.unchosen(self):
+            self._connect_settled = True
+            if hasattr(self, '_connect_done'):
+                self._connect_done.set()
+            self.sub_title = "No model chosen"
+            return
         try:
             # The llama backend may spawn its own server here (never loading
             # a model) or attach to LiteSuite's — either way, say which.
@@ -6326,58 +6393,36 @@ class LiteTUI(App):
                     f"{selection} model {self.model_id!r} is unavailable on {self.backend.name}. "
                     "Sending is blocked; choose a model with /model or retry /reconnect."
                 )
-            if (self.available_models and self._agent_session.authority.model is None
-                    and getattr(self.backend, 'name', None) not in llm_backend.ENGINE_BACKENDS):
-                self._model_id = ''
-                self._system(f'No model chosen for {self.backend.name}. Use /model to choose one.')
-                if not self._rpc:
-                    self.call_after_refresh(self._offer_unchosen_model)
-            elif self.available_models:
+            if self.available_models:
                 self._resume_connection_error = None
                 # An explicit invocation model is the active selection for this
                 # process, including reconnects and backend/engine rebuilds. Use
                 # the backing field: invocation-only state must not overwrite the
                 # conversation's remembered model.
-                explicit = getattr(self, "_cli_initial_model", None)
-                user_choice = getattr(self, "_user_model_choice", None)
-                selected = user_choice or explicit
-                if selected and selected in self.available_models:
-                    self._model_id = selected
-
-                # A configured default wins when the server is serving it. `pin`
-                # re-applies it on EVERY connect, except over an explicit launch
-                # choice; without pin it only fills an empty/invalid selection,
-                # so a mid-session /model switch sticks.
-                want = self.settings.default_model
-                if want and want in self.available_models:
-                    if not self.model_id or (
-                        self.settings.pin_default_model
-                        and resume_path is None
-                        and not selected
-                    ):
-                        self.model_id = want
-                if not self.model_id or self.model_id not in self.available_models:
-                    # Prefer a LOADED model for the default pick. The native
-                    # listing now includes every DOWNLOADED model (LM Studio
-                    # parity), and defaulting to a cold one would point the
-                    # first turn at a model that must JIT-load — or fail.
-                    loaded = [
-                        r.key for r in self.model_rows.values() if r.loaded
-                    ]
-                    self.model_id = (
-                        loaded[0] if loaded else self.available_models[0]
-                    )
-                if want and want not in self.available_models:
-                    # AFTER the pick, and reading its RESULT. This used to sit
-                    # above the pick and name available_models[0] — a second,
-                    # parallel copy of a decision the pick makes differently:
-                    # it prefers a LOADED model, and it leaves an already-valid
-                    # model_id alone. Either case made the line a lie about
-                    # which model is answering. One decision, one reader.
-                    self._system(
-                        f"Default model {want!r} is not being served — using "
-                        f"{self.model_id!r}. (/settings to change it.)"
-                    )
+                selected = (getattr(self, "_user_model_choice", None)
+                            or getattr(self, "_cli_initial_model", None))
+                saved = self._agent_session.authority.model
+                # Never a silent swap (Ryan 2026-12-30): the chosen model, or none.
+                if saved is None:
+                    loaded = [r.key for r in self.model_rows.values() if r.loaded]
+                    # An engine's served model is the choice; every other backend asks (Ryan 2026-10-24).
+                    if self.backend.name in llm_backend.ENGINE_BACKENDS and len(loaded) == 1:
+                        self.model_id = loaded[0]
+                    else:
+                        self._model_id = ''
+                        self._system(f'No model chosen for {self.backend.name}. Use /model to choose one.')
+                        if not self._rpc:
+                            self.call_after_refresh(self._offer_unchosen_model)
+                else:
+                    target = selected or self.model_id or saved
+                    if target in self.available_models:
+                        self._model_id = target
+                    else:
+                        self._model_id = ''
+                        label = getattr(self.backend, "label", None) or self.backend.name
+                        self._system(f"{target} is not in {label}'s list. Choose a model with /model.")
+                        if not self._rpc:
+                            self.call_after_refresh(self._offer_unchosen_model, True)
                 self._update_header()
                 self._fetch_ctx_window()
                 # 🔴 DO NOT auto-apply the context length here. This used to call
@@ -6388,7 +6433,8 @@ class LiteTUI(App):
                 # Loading weights is expensive and destructive to whatever is
                 # already resident; it must be an explicit act, never a side
                 # effect of connecting.
-                self._system(f"Connected — model: {self.model_id}")
+                if self.model_id:
+                    self._system(f"Connected — model: {self.model_id}")
                 # T1043: a reconnect can land on the pin below the fleet floor.
                 # Launch flags are judged once they are applied (_apply_cli_args).
                 done = getattr(self, "_cli_args_done", None)
@@ -6813,7 +6859,7 @@ class LiteTUI(App):
                         f"load it first in LM Studio or use /model. "
                         "Launch prompt blocked; no model fallback was used."
                     )
-                else:
+                elif self._rpc or self._first_prompt or not self.available_models:  # else connect said it
                     self._cli_launch_error = f'Requested model {want!r} is unavailable'
                     self._system(
                         f"[cli] --model {want!r} not found — "
@@ -6821,7 +6867,7 @@ class LiteTUI(App):
                         "Launch prompt blocked; no model fallback was used."
                     )
             level = getattr(self, '_cli_thinking_level', None)
-            if level is not None and not self._cli_launch_error:
+            if level is not None and not self._cli_launch_error and not last_used.unchosen(self):
                 if self.backend.name == 'lmstudio' and level != 'default':
                     # T0408-I: the probe below is a chat request naming the model, and the
                     # listing it was checked against above is from connect.
@@ -7477,8 +7523,10 @@ class LiteTUI(App):
                     footer.call_after_refresh(footer.sync_version)
 
     @work(exclusive=True, group="ctxload")
-    async def apply_context_length(self, force: bool = False) -> None:
+    async def apply_context_length(self, force: bool = False) -> bool | None:
         """Ask LM Studio to (re)load the active model at the configured window.
+
+        False when the load failed and the reason has been said.
 
         A reload evicts the resident weights, so it must not happen when it
         would change nothing — and must not be SKIPPED when it would.
@@ -7536,7 +7584,8 @@ class LiteTUI(App):
             # Cleaned at source (T137): the message is already plain words —
             # report it, never a generic failure.
             self._system(str(e))
-            return
+            self._fetch_ctx_window()
+            return False
         except Exception as e:
             runtime_log.record_error(
                 "context_length_failed",
@@ -7544,7 +7593,7 @@ class LiteTUI(App):
                 exc=e,
             )
             self._system("Could not set the context length — something went wrong while loading the model.")
-            return
+            return False
         # Re-read rather than assume: the request is what we asked for, the
         # readout is what we got, and the server may clamp to what fits in VRAM.
         self._fetch_ctx_window()
@@ -7571,6 +7620,9 @@ class LiteTUI(App):
         else:
             self.ctx_max, self.model_type, self.ctx_loaded = None, None, False
         self._refresh_ctx_label()
+
+        if got:
+            self.update_header()  # the tool count in the title depends on the window
 
     # The public name spells out "context" to match `apply_context_length`;
     # the alias keeps the abbreviated private spelling its 4 in-file callers use.
@@ -8064,6 +8116,9 @@ class LiteTUI(App):
                 self.system_message(gpu_gate.why_not())
                 return None
         from dataclasses import replace
+        if last_used.unchosen(self):  # choosing the placeholder's own name is still a choice
+            self._agent_session.update_execution(backend=choice, model=None, backend_unchosen=False,
+                                                 thinking_level=self._agent_session.authority.thinking_level)
         s = replace(self.settings, backend=choice)
         # Switching this seat is not choosing startup defaults. backend_chosen
         # belongs to globals; only /backend --default may publish that intent.
@@ -8089,7 +8144,10 @@ class LiteTUI(App):
         self.model_rows = {}
         self.update_header()
         self.system_message(f"Backend → {choice}; reconnecting…")
-        if getattr(self, '_agent_session', None) is not None and self._agent_session.authority.model is None:
+        # Only an engine backend: for the others connect() says it once the list
+        # is in, and saying it here too put the same line on screen twice.
+        if (choice in llm_backend.ENGINE_BACKENDS and getattr(self, '_agent_session', None) is not None
+                and self._agent_session.authority.model is None):
             self.system_message(_no_model_words(choice))
         return self.connect()
 
@@ -8337,6 +8395,10 @@ class LiteTUI(App):
                         None if hasattr(self.backend, "app_server") else self._eta.estimate_tokens(),
                         None if hasattr(self.backend, "app_server") else self._eta.learned_rate(),
                         prefill=self._eta.prefill_detail())
+                    reading = getattr(self, "_reading", None)
+                    if reading and self._thinking_live is None and now - self._elapsed.body_t0 > 3:
+                        self._elapsed.body.content = reading_text(
+                            self._elapsed.body_t0, now, self._eta.prefill_readout(), reading)
                 if self._thinking_live is not None:
                     # The app owns the tps reactive; the block only renders it.
                     # The reasoning half of TpsState's partition — not a
@@ -9408,6 +9470,13 @@ class LiteTUI(App):
                 self._command_source = None
             return
 
+        if last_used.unchosen(self):
+            if source == "typed":
+                self.query_one("#message-input", PromptInput).value = value
+            self._system(last_used.blank_words(self))
+            self._refuse_submit("no-model", last_used.blank_words(self))
+            return
+
         # Check if input names an image file (optionally followed by a prompt)
         image_b64 = self.pending_image
         if text and not image_b64:
@@ -9477,6 +9546,8 @@ class LiteTUI(App):
             self._system(oversize)
             self._refuse_submit("message_over_budget", oversize)
             return
+        if source == "typed":
+            last_used.record(self, sending=True)
 
         profile = seat_authority.seat_profile(self)
         claude_metadata = {}
@@ -10243,6 +10314,9 @@ class LiteTUI(App):
             guard_clamped = guard_cut = False
             repeats = repeat_guard.RepeatGuard() if watch_repeats and not repeat_dropped else None
             repeat_cut = False
+            # What a local model has to read before its first word: said while it reads.
+            self._reading = (self._guard_prompt_estimate(request_messages, kwargs.get("tools"))
+                             if self.backend.name in plain_start.LOCAL else None)
             if not native_loop and retry_kwargs is None:
                 guard_ceiling = TurnEngine.context_guard_ceiling(
                     enabled=self.settings.autocompact_enabled,
@@ -10252,6 +10326,9 @@ class LiteTUI(App):
                     guard_prompt = self._guard_prompt_estimate(request_messages, kwargs.get("tools"))
                 guard_allowed, guard_first = TurnEngine.guarded_max_tokens(
                     max_tokens=kwargs["max_tokens"], ceiling=guard_ceiling, prompt_tokens=guard_prompt)
+                if plain_start.send_anyway(self, request_messages, kwargs.get("tools")) and guard_first:
+                    # Their own rules, as they wrote them: a first message is never held back.
+                    guard_ceiling, guard_first, guard_allowed = None, False, kwargs["max_tokens"]
                 if guard_first:
                     self._elapsed.stop_body()
                     self._thinking_done()
@@ -10259,6 +10336,12 @@ class LiteTUI(App):
                         widget.remove()
                     except Exception:  # noqa: BLE001 - an empty bubble left behind is cosmetic
                         pass
+                    if window_offer.first_message(self):
+                        # Nothing to compact yet: the window itself is too small for this message.
+                        self._emit_turn_end("error", final_turn_tps, final_turn_tps_source,
+                                            error="the model's context window is too small for this message")
+                        window_offer.offer(self, guard_prompt)
+                        return
                     if self._guard_stop(guard_prompt, first=True):
                         compact_due = True
                         break
@@ -10493,6 +10576,8 @@ class LiteTUI(App):
                         continue
                     delta = chunk.choices[0].delta
                     finish_reason = getattr(chunk.choices[0], "finish_reason", None) or finish_reason
+                    if any(getattr(delta, key, None) for key in ("content", "reasoning_content", "reasoning", "tool_calls")):
+                        self._reading = None
                     if not native_loop:
                         self._eta.record_first_delta()
                     # LM Studio streams the thinking trace as `reasoning_content`
@@ -11857,8 +11942,11 @@ class LiteTUI(App):
         )
         body = self.conversation[1:] if system else list(self.conversation)
         if len(body) < 3:
-            self._system("Nothing to compact yet — have a conversation first.")
             self._emit_compaction("too_short", kept_recent=len(body))
+            if auto and self.backend.name in window_offer.LOADABLE:  # the server refused a first message
+                window_offer.offer(self, None)
+                return
+            self._system("Nothing to compact yet — have a conversation first.")
             return
 
         # T1460: a token-sized verbatim tail (Pi keepRecentTokens) — the newest
@@ -11970,8 +12058,7 @@ class LiteTUI(App):
         if chunked:
             ask = [{"role": "user", "content": prompt_content}]
             if system:
-                ask.insert(0, {**system, "content": system.get("content", "")
-                               + appsvc.store_block(self, live=True)})
+                ask.insert(0, plain_start.compaction_system(self, system))
             # No cache-friendly prefix in chunk mode: the raw head is never sent.
             compact_tools = None
             head_only_ask = ask
@@ -11982,8 +12069,7 @@ class LiteTUI(App):
             if system:
                 # Merge the live store in, so it can see what memory.md already
                 # holds and update rather than duplicate.
-                block = appsvc.store_block(self, live=True)
-                ask.insert(0, {**system, "content": system.get("content", "") + block})
+                ask.insert(0, plain_start.compaction_system(self, system))
             # NInfer prefix cache (Ryan 2026-11-08): the request above has a different system text (the live store appended),
             # no tail and a different tools array, so the server re-read the whole 83k-token prompt from zero (~6 min, 0 reused,
             # while turns that reuse the prefix take 3 s). Send the conversation EXACTLY as the last turn did, the same tools
@@ -11996,7 +12082,7 @@ class LiteTUI(App):
                 except Exception:
                     prefix = None  # scoped-guidance error and the like: keep the old request
                 if prefix:
-                    live_block = appsvc.store_block(self, live=True) if system else ""
+                    live_block = plain_start.compaction_store(self) if system else ""
                     ask = prefix + [{"role": "user", "content": (
                         prompt_content
                         + f"\n\nThe last {len(tail)} messages stay verbatim after your summary: summarize only what came before them."
@@ -12132,7 +12218,7 @@ class LiteTUI(App):
                     max_tokens=self.settings.compact_max_tokens,
                     thinking_level=self.settings.compact_thinking_level,
                     tools_enabled=self.tools_enabled,
-                    tools=compact_tools if compact_tools is not None else self._all_tools(),  # advertised even when OFF — see turn_engine
+                    tools=compact_tools if compact_tools is not None else plain_start.tools_for(self, self._all_tools()),  # advertised even when OFF — see turn_engine
                     backend_name=self.backend.name,
                     graded_thinking_models=self.settings.lmstudio_graded_thinking_models,
                     thinking_budget=TurnEngine.thinking_budget_for(self.settings, self.backend.name),
@@ -12185,7 +12271,7 @@ class LiteTUI(App):
                             chat_prefix = self._request_messages()
                             head_prefix = chat_prefix[:len(chat_prefix) - len(tail)] if tail else chat_prefix
                             if len(head_prefix) >= 2 and getattr(self, "_last_chat_tools", None) is not None:
-                                live_block = appsvc.store_block(self, live=True) if system else ""
+                                live_block = plain_start.compaction_store(self) if system else ""
                                 ask = head_prefix + [{"role": "user", "content": (
                                     prompt_content
                                     + f"\n\nThe last {len(tail)} messages stay verbatim after your summary: summarize only what came before them."
@@ -12202,7 +12288,7 @@ class LiteTUI(App):
                             max_tokens=self.settings.compact_max_tokens,
                             thinking_level=self.settings.compact_thinking_level,
                             tools_enabled=self.tools_enabled,
-                            tools=compact_tools if compact_tools is not None else self._all_tools(),
+                            tools=compact_tools if compact_tools is not None else plain_start.tools_for(self, self._all_tools()),
                             backend_name=self.backend.name,
                             graded_thinking_models=self.settings.lmstudio_graded_thinking_models,
                             thinking_budget=TurnEngine.thinking_budget_for(self.settings, self.backend.name),
@@ -12735,8 +12821,7 @@ class LiteTUI(App):
             self._reasoning_ignored_warned = False  # re-arm: it is per-config
         # 🔴 THE BACKEND CONTROL IN SETTINGS WAS SILENTLY INERT.
         #
-        # THE USER, 2026-09-18: *"i set the fucking backend to ninfer and loaded in
-        # vram and its still talking to fucking lmstudio"*. He was right. Saving
+        # A saved engine choice must switch the engine, or say what is still needed. Saving once
         # wrote `backend` to settings.json and stopped there: `self.backend` is
         # built by `make_backend` at boot and rebuilt ONLY by `/backend` — the
         # factory's own docstring says so. `backend` was not in the `deferred`
