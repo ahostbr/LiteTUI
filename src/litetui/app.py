@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from litetui import old_console
 from litetui import settings_runtime
 from litetui import win32_input, restart_checkpoint
 from litetui import convo_settings as convo_settings_mod
@@ -780,6 +781,13 @@ class LiteTUI(App):
     Screen {
         background: $surface-darken-1;
         layers: base overlay;
+    }
+
+    /* The old console window: Textual draws the selected tab's name see-through there. */
+    Tabs:ansi .-active {
+        color: ansi_bright_white;
+        background: ansi_blue;
+        text-style: bold;
     }
 
     .cancel-tool {
@@ -1740,6 +1748,12 @@ class LiteTUI(App):
         # Every knob, loaded once: defaults < settings.json < environment.
         self.settings: Settings = settings_mod.load()
         self._plain_profile = settings_mod.plain_profile()  # before anything writes the file
+        # Did this launch NAME a model? An ordinary window copies its own saved one below,
+        # and nothing may then speak of a --model the person never typed.
+        self._launch_asked_model = bool(initial_model is not None or spawn_identity is not None
+                                        or rpc or bench or owner_memory_dir)
+        self._launch_asked_thinking = bool(initial_thinking is not None or spawn_identity is not None
+                                           or rpc or bench or owner_memory_dir)
         if agent_session is not None:
             from litetui.agent_launch_context import apply_settings
             apply_settings(agent_session, self.settings)
@@ -2426,6 +2440,8 @@ class LiteTUI(App):
         plugins_mod.activate_plugins(self, self.plugins, self._plugin_manifests)
         if data_home.said:  # printed before the window opened, where nobody sees it
             self._system(data_home.said)
+        if not self.is_headless and not getattr(self, "_rpc", False) and old_console.in_use():
+            self._system(old_console.BORDERS)
         self._first_run_authority()
         # Pushed before the name question so it shows second (the name dialog is on top).
         self._first_run_language()
@@ -6852,6 +6868,8 @@ class LiteTUI(App):
                     self._model_id = want
                     self._update_header()
                     self._fetch_ctx_window()
+                elif want in self.available_models and not getattr(self, '_launch_asked_model', True):
+                    self._system(f"{want} is not loaded yet. /model to load it or pick another.")
                 elif want in self.available_models:
                     self._cli_launch_error = f'Requested model {want!r} is not loaded'
                     self._system(
@@ -6859,7 +6877,8 @@ class LiteTUI(App):
                         f"load it first in LM Studio or use /model. "
                         "Launch prompt blocked; no model fallback was used."
                     )
-                elif self._rpc or self._first_prompt or not self.available_models:  # else connect said it
+                elif getattr(self, '_launch_asked_model', True) and (  # else connect said it
+                        self._rpc or self._first_prompt or not self.available_models):
                     self._cli_launch_error = f'Requested model {want!r} is unavailable'
                     self._system(
                         f"[cli] --model {want!r} not found — "
@@ -6867,7 +6886,12 @@ class LiteTUI(App):
                         "Launch prompt blocked; no model fallback was used."
                     )
             level = getattr(self, '_cli_thinking_level', None)
-            if level is not None and not self._cli_launch_error and not last_used.unchosen(self):
+            asked_level = getattr(self, '_launch_asked_thinking', True)
+            # A level nobody typed is the window's saved one: never probe a model that is not loaded
+            # for it (LM Studio would load it), and say nothing where the model does not take it.
+            if level is not None and not self._cli_launch_error and not last_used.unchosen(self) and (
+                    asked_level or self.backend.name != 'lmstudio'
+                    or any(r.loaded and r.key == self.model_id for r in self.model_rows.values())):
                 if self.backend.name == 'lmstudio' and level != 'default':
                     # T0408-I: the probe below is a chat request naming the model, and the
                     # listing it was checked against above is from connect.
@@ -6890,13 +6914,13 @@ class LiteTUI(App):
                     why = number_refusal(as_level(level), scale, backend_label(self))
                 else:
                     why = None if level in thinking_capabilities(self)['levels'] else ''
-                if why is not None:
+                if why is None:
+                    self._cli_effective_thinking = level
+                    self._thinking_level = None if level == 'default' else level
+                elif asked_level:
                     self._cli_launch_error = 'Requested thinking level is unsupported by the selected model'
                     self._system(self._cli_launch_error + (f' ({level}: {why})' if why else '')
                                  + '; launch prompt blocked.')
-                else:
-                    self._cli_effective_thinking = level
-                    self._thinking_level = None if level == 'default' else level
             if self._cli_launch_error:
                 return
             requested_ctx = getattr(getattr(self, '_launch_options', None), 'context_length', None)

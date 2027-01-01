@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import pytest
@@ -63,3 +64,29 @@ def test_every_package_in_our_lists_is_pinned_and_checksummed(name, pin):
     packages = [line for line in entries if line and not line.startswith('#')]
     assert any(line.startswith(pin) for line in packages)
     assert all('==' in line and '--hash=sha256:' in line for line in packages), packages
+
+
+@pytest.mark.skipif(os.name != 'nt', reason="Microsoft's runtime is a Windows matter")
+def test_an_install_brings_microsofts_runtime_and_loads_it_where_the_pc_has_none(monkeypatch):
+    import ctypes
+
+    monkeypatch.setattr(voice_install, 'install_commands', lambda name: [['installer']])
+    monkeypatch.setattr('litetui.ttyguard.run', lambda *a, **k: subprocess.CompletedProcess(a[0], 0, '', ''))
+    voice_install.install('voice-stt', timeout=5)
+    folder = voice_install.folder()
+    line = (folder / 'Lib' / 'site-packages' / 'litetui-vcruntime.pth').read_text(encoding='utf-8')
+    assert line.startswith('import ') and line.count('\n') == 1      # site.py runs one line
+
+    asked = []
+
+    def load(name):
+        asked.append(name)
+        if not os.path.dirname(name):
+            raise OSError('not on this PC')
+        assert os.path.isfile(name)
+
+    monkeypatch.setattr(ctypes, 'WinDLL', load)
+    monkeypatch.setattr(sys, 'prefix', str(folder))
+    exec(line, {})
+    brought = folder / 'vcruntime'
+    assert asked == ['msvcp140.dll', str(brought / 'msvcp140.dll'), 'msvcp140_1.dll', str(brought / 'msvcp140_1.dll')]

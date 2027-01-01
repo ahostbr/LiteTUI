@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PY = r"C:\Projects\LiteTUI\.venv\Scripts\python.exe"
+PY = sys.executable
 
 ARMS = {
     # NInfer checks UP before down; checking down first sends Qwen's saved high to medium.

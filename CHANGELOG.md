@@ -18,6 +18,19 @@ fails if this file's top released heading disagrees with it.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-31
+
+- Voice input works on a PC without Microsoft's C++ runtime: LiteTUI brings the two files it needs, with nothing to click or install.
+- Picking llama.cpp without its program opens the system's file dialog. The engine list speaks in plain words.
+- Settings: the engine and its program stand together; cloud keys are last, as cloud accounts.
+- A model that is not loaded is no longer described as loaded.
+- Basalt: when a model does not fit into memory, the load says how much it wants and how much is free, and that it then runs slower. It starts all the same.
+- In the old console window, one line says why some borders are boxes.
+- Choosing a file or folder works again.
+- Searching Settings for llama-server finds its program field.
+- In the old console window, the name of the selected Settings tab can be read.
+- A later start says plainly that the remembered model is not loaded, instead of speaking of a `--model` nobody typed.
+
 ## [2.0.2] - 2026-12-31
 
 ### First start

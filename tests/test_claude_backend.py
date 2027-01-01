@@ -267,7 +267,7 @@ def test_backend_picker_lists_every_registered_backend_including_claude(monkeypa
     claude = dict(seen["rows"])["claude"]
     assert claude.startswith("Claude Agent  · ")
     assert claude.split("· ")[1] in (
-        "OAuth signed in", "subscription login required", "SDK not installed — uv sync --extra claude")
+        "OAuth signed in", "subscription login required", "needs an add-on: pip install litetui[claude]")
 
 
 @pytest.mark.asyncio

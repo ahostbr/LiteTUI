@@ -1,0 +1,2 @@
+msvcp140.dll and msvcp140_1.dll: Microsoft Visual C++ runtime, from the Visual Studio 2022 redistributable 14.44.35211.
+Copyright (c) Microsoft Corporation. Redistributed under the Visual Studio redistribution terms, not under LiteTUI's licence.

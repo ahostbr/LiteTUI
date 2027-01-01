@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import mmap
 import os
+import re
 import struct
 from pathlib import Path
 
@@ -749,6 +750,21 @@ def launch_plan(settings) -> tuple[list[str], Path, dict, str]:
     return argv, root, {"model_name": model_name(pack), "pack": str(pack), "run": run}, host
 
 
+#: Basalt's own line, early in the load, when the model is larger than what is free.
+_MEMORY_WARNING = re.compile(r"warning: model (\d+(?:\.\d+)?) GiB, free VRAM \+ RAM (\d+(?:\.\d+)?) GiB: "
+                             r"the rest is read from the SSD")
+
+
+def memory_note(fresh: str) -> str | None:
+    """The sentence for a load that will read from the SSD, or None: both numbers are the
+    engine's own. It is a fact while loading, never a refusal."""
+    found = _MEMORY_WARNING.search(fresh)
+    if not found:
+        return None
+    return (f"This model wants {found[1]} GiB of memory, {found[2]} GiB are free. It runs, but slower, "
+            "because the rest is read from the SSD.")
+
+
 def start(settings, *, healthy, spawn=ttyguard.popen, notice=None, progress=None,
           cancel=None) -> OwnedEngine:
     """Spawn Basalt's server for the chosen pack and wait for its weights (strata_engine's
@@ -756,4 +772,4 @@ def start(settings, *, healthy, spawn=ttyguard.popen, notice=None, progress=None
     return strata_engine.spawn_server(settings, healthy=healthy, spawn=spawn, notice=notice, label="Basalt",
                                       plan=launch_plan, refuse=refuse_reason, log=log_path,
                                       timeout=BASALT_START_TIMEOUT_S, progress=progress, cancel=cancel,
-                                      ready_marker=BASALT_READY_MARKER)
+                                      ready_marker=BASALT_READY_MARKER, early=memory_note)

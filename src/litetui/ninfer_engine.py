@@ -1343,12 +1343,14 @@ def latest_progress(fresh: str) -> str | None:
 
 
 def wait_for_ready(lp, start_off, proc, host, *, healthy, ready_marker, stall_s, interval,
-                   failure_markers=(), cancel=None, progress=None) -> tuple[str, str]:
+                   failure_markers=(), cancel=None, progress=None,
+                   early=None) -> tuple[str, str]:
     """Wait for THIS spawn's ready line; the start wait every launcher shares (T1311).
 
     Returns `(outcome, fresh)`: "ready", "failed:<marker>", "exited", "stalled" (no new
     output for `stall_s`) or "cancelled" (`cancel` was set by /engine stop). `progress(line)`
-    is called from this thread for each new progress step (see `_progress_key`).
+    is called from this thread for each new progress step (see `_progress_key`). `early(fresh)`
+    may return one sentence about this load, which goes to `progress` once, as soon as it does.
 
     🔴 FOLLOWS PROGRESS, NOT A WALL. Every new byte restarts the stall window, so a 58 GB
     read that prints a line every few seconds is never cut off; one that prints nothing is.
@@ -1370,6 +1372,12 @@ def wait_for_ready(lp, start_off, proc, host, *, healthy, ready_marker, stall_s,
         for marker in failure_markers:
             if marker in fresh:
                 return f"failed:{marker}", fresh
+        if early is not None and progress is not None and (said := early(fresh)):
+            early = None
+            try:
+                progress(said)
+            except Exception:  # noqa: BLE001 - a display failure never ends a start
+                pass
         if ready_marker in fresh or healthy(host):
             return "ready", fresh
         if progress is not None:

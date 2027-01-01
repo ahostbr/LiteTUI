@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from litetui.steady_input import HostedInput
 
+import asyncio
 import difflib
 import json
 import re
@@ -502,7 +503,8 @@ def _then_pick_model(app, worker=None) -> None:
     app.run_worker(_go(), exclusive=False, name="backend-then-model")
 
 
-def _switch_backend(app, choice: str, *, make_default: bool = False, then_pick: bool = False) -> None:
+def _switch_backend(app, choice: str, *, make_default: bool = False, then_pick: bool = False,
+                    llama_checked: bool = False) -> None:
     if getattr(app, "_chat_running", lambda: False)():
         app.system_message("Finish or stop the current turn before switching backends.")
         return
@@ -513,6 +515,10 @@ def _switch_backend(app, choice: str, *, make_default: bool = False, then_pick: 
         app.system_message(f"Already on {choice}")
         if then_pick:
             _then_pick_model(app)
+        return
+    if choice == "llamacpp" and not llama_checked and _asks_for_llama_server(app):
+        app.run_worker(_choose_llama_server(app, make_default=make_default, then_pick=then_pick),
+                       exclusive=True, group="llama-program", name="choose-llama-server")
         return
     # The SEQUENCE moved to `App.apply_backend_change` so /settings could reach
     # it too — saving a changed `backend` used to write settings.json and stop
@@ -525,6 +531,49 @@ def _switch_backend(app, choice: str, *, make_default: bool = False, then_pick: 
         settings_runtime.save_selection_defaults(backend=choice, backend_chosen=True)
     if then_pick and app.backend.name == choice:
         _then_pick_model(app, worker)
+
+
+def _asks_for_llama_server(app) -> bool:
+    """A person picked llama.cpp and LiteTUI knows no llama-server program: a dialog can answer that."""
+    # Only on a screen somebody is looking at: a dialog needs a running app and a person.
+    if getattr(app, "_rpc", False) or not getattr(app, "is_running", True) or getattr(app, "is_headless", True):
+        return False
+    try:
+        return not llm_backend.llama_available(app.settings)
+    except llm_backend.BackendError:
+        return True  # the chosen program is gone
+
+
+async def _choose_llama_server(app, *, make_default: bool, then_pick: bool) -> None:
+    """Switch straight away when a server is already running; else ask for the program with the system's dialog."""
+    import dataclasses
+
+    from litetui import path_field
+
+    def switch() -> None:
+        _switch_backend(app, "llamacpp", make_default=make_default, then_pick=then_pick, llama_checked=True)
+
+    if await asyncio.to_thread(engine_detect.llama_cpp, app.settings) is not None:
+        switch()
+        return
+    app.system_message(f"llama.cpp is not on this PC yet. Choose llama-server, from {engine_detect.LLAMA_SITE}.")
+    try:
+        chosen = await asyncio.to_thread(path_field.choose, "llama_executable", "", "Choose llama-server")
+    except path_field.NoDialog:
+        app.system_message("This Python has no file dialog: type the path in /settings, Model tab.")
+        return
+    if not chosen:
+        return
+    wrong = path_field.problem("llama_executable", chosen)
+    if wrong:
+        app.system_message(wrong)
+        return
+    candidate = dataclasses.replace(app.settings, llama_executable=chosen)
+    if getattr(app, "convo_dir", None) is None:
+        app.settings = candidate
+    else:
+        app._on_settings_saved(candidate)
+    switch()
 
 
 def _ninfer_mark(app) -> str:
@@ -562,7 +611,7 @@ def _xolotl_mark(app) -> str:
         return f"server answering at {host}"
     root = xolotl_engine.xolotl_root(app.settings)
     if not xolotl_engine.server_python(root).is_file():
-        return "not installed — set xolotl_root to a built Xolotl checkout"
+        return "not installed — choose its folder in /settings, Xolotl tab"
     count = len(xolotl_engine.list_xolotl_configs(app.settings))
     if not count:
         return "installed, no model configured"
@@ -590,7 +639,7 @@ def _claude_mark() -> str:
     import importlib.util
 
     if importlib.util.find_spec("claude_agent_sdk") is None:
-        return "SDK not installed — uv sync --extra claude"
+        return "needs an add-on: pip install litetui[claude]"
     return model_transport.auth_status("claude")
 
 
@@ -916,7 +965,7 @@ def backend_rows(app) -> list[tuple[str, str]]:
     lms_mark = "installed" if shutil.which("lms") else "not detected"
     llama_mark = (
         f"installed ({llm_backend.configured_build(app.settings)})"
-        if llm_backend.llama_available(app.settings) else "not installed — choose an installed executable in Settings"
+        if llm_backend.llama_available(app.settings) else "not installed — pick this to choose llama-server"
     )
     # Rows come from THE backend list (llm_backend.BACKENDS via visible_backends,
     # which also drops NInfer off a 5090 — T893). This picker used to carry its

@@ -2487,16 +2487,16 @@ def set_vram_gate(gate) -> None:
 BACKENDS: tuple[tuple[str, str], ...] = (
     ("custom", "Custom (OpenAI-compatible server)"),
     ("lmstudio", "LM Studio desktop"),
-    ("llamacpp", "llama.cpp (our own llama-server)"),
-    ("ninfer", "NInfer (NVFP4 5090 engine)"),
-    ("strata", "Strata (Qwen3.8-Flash-Next, GPU + system RAM)"),
-    ("xolotl", "Xolotl (DeepSeek-V4.1-Flash, GPU + RAM arena + NVMe)"),
-    ("basalt", "Basalt (Qwen3.8-Flash-Next, RTX 50 card + system RAM)"),
-    ("codex", "Codex (OAuth subscription)"),
+    ("llamacpp", "llama.cpp (runs .gguf model files)"),
+    ("ninfer", "NInfer (fast engine for an RTX 5090)"),
+    ("strata", "Strata (Qwen 3.8 Flash Next: graphics card and memory)"),
+    ("xolotl", "Xolotl (DeepSeek V4.1 Flash: graphics card, memory and SSD)"),
+    ("basalt", "Basalt (Qwen 3.8 Flash Next: RTX 50 card and memory)"),
+    ("codex", "Codex (your ChatGPT subscription)"),
     ("claude", "Claude Agent"),
     ("anthropic", "Anthropic API key (paid)"),
     ("cline", "ClinePass (Cline subscription)"),
-    ("free", "Free tier (no-cost models: Cline, Kilo, OVH, + keyed)"),
+    ("free", "Free tier (models at no cost)"),
 )
 BACKEND_NAMES: tuple[str, ...] = tuple(name for name, _ in BACKENDS)
 #: The backends whose engine is ONE process LiteTUI may start and stop (`/engine`,

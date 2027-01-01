@@ -43,3 +43,9 @@ def test_search_matches_help_and_returns_scope_metadata():
 def test_search_can_be_limited_to_active_tab():
     assert search_settings("router", active_tab="interface") == ()
     assert search_settings("model", active_tab="model")
+
+
+def test_searching_for_llama_server_finds_the_field_that_asks_for_it():
+    from litetui.settings_ui_model import search_settings
+
+    assert any("llama_executable" in hit.field_names for hit in search_settings("llama-server"))

@@ -215,8 +215,10 @@ def ask(app, backend: str, model_key: str, then: Callable[[int | None], None], *
     now = loaded_window(app, backend, model_key)
     if backend in APPLIES_ON_ENGINE_START:
         hint = "Applies on the next /engine start; /engine restart applies it to a running engine."
+    elif backend == "custom":  # somebody else's server: nothing is loaded by this number
+        hint = "LiteTUI keeps the conversation within this size; your server is not changed."
     elif not now:
-        hint = "The model is loaded at this size."
+        hint = "It will be loaded with this size."
     elif getattr(app.backend, "attached", False):
         hint = f"Your server has it loaded with {now:,}. Start the server with another number to change that."
     else:

@@ -1058,21 +1058,6 @@ class SettingsBody(Widget):
                             "remains with the official Claude CLI.",
                             placeholder="unset — bundled Claude CLI",
                         )
-                        yield self._section_header("model-anthropic")
-                        yield from self._text_row(
-                            "anthropic_api_key", "Anthropic API key (paid)",
-                            "Native Messages API; separate from Claude OAuth. Saved in this machine's "
-                            "settings.json, encrypted (AES-256) to your Windows account via DPAPI. "
-                            "Blank uses $ANTHROPIC_API_KEY. "
-                            "API usage is billed to your Anthropic account.",
-                            placeholder="unset — uses $ANTHROPIC_API_KEY", password=True,
-                        )
-                        yield from self._text_row(
-                            "anthropic_workspace_id", "Anthropic workspace ID",
-                            "Required for keys not scoped to one workspace; otherwise optional. "
-                            "Blank uses $ANTHROPIC_WORKSPACE_ID. /reconnect refreshes the model list.",
-                            placeholder="wrkspc_… (optional)",
-                        )
                         yield self._section_header("model-router")
                         yield from self._text_row(
                             "custom_base_url", "Custom server URL",
@@ -1103,19 +1088,6 @@ class SettingsBody(Widget):
                             "never spawned over — LiteSuite's is :8088.",
                             placeholder="http://localhost:8088",
                         )
-                        yield self._section_header("model-free-keys")
-                        yield from self._key_row("groq_api_key")
-                        yield from self._key_row("cerebras_api_key")
-                        yield from self._key_row("nvidia_api_key")
-                        yield from self._key_row("mistral_api_key")
-                        yield from self._key_row("github_models_token")
-                        yield from self._key_row("openrouter_api_key")
-                        yield from self._key_row("gemini_api_key")
-                        yield from self._key_row("ollama_api_key")
-                        yield from self._key_row("zai_api_key")
-                        yield from self._key_row("cloudflare_api_key")
-                        yield from self._key_row("longcat_api_key")
-                        yield from self._key_row("sealion_api_key")
                         yield self._section_header("model-discovery")
                         yield from self._switch_row(
                             "llama_scan_litesuite", "Scan LiteSuite models",
@@ -1207,6 +1179,34 @@ class SettingsBody(Widget):
                             "to save it. Past this many seconds nothing is saved. Quit again or Ctrl+C to skip the save.",
                             placeholder="10",
                         )
+                        yield self._section_header("model-anthropic")
+                        yield from self._text_row(
+                            "anthropic_api_key", "Anthropic API key (paid)",
+                            "Native Messages API; separate from Claude OAuth. Saved in this machine's "
+                            "settings.json, encrypted (AES-256) to your Windows account via DPAPI. "
+                            "Blank uses $ANTHROPIC_API_KEY. "
+                            "API usage is billed to your Anthropic account.",
+                            placeholder="unset — uses $ANTHROPIC_API_KEY", password=True,
+                        )
+                        yield from self._text_row(
+                            "anthropic_workspace_id", "Anthropic workspace ID",
+                            "Required for keys not scoped to one workspace; otherwise optional. "
+                            "Blank uses $ANTHROPIC_WORKSPACE_ID. /reconnect refreshes the model list.",
+                            placeholder="wrkspc_… (optional)",
+                        )
+                        yield self._section_header("model-free-keys")
+                        yield from self._key_row("groq_api_key")
+                        yield from self._key_row("cerebras_api_key")
+                        yield from self._key_row("nvidia_api_key")
+                        yield from self._key_row("mistral_api_key")
+                        yield from self._key_row("github_models_token")
+                        yield from self._key_row("openrouter_api_key")
+                        yield from self._key_row("gemini_api_key")
+                        yield from self._key_row("ollama_api_key")
+                        yield from self._key_row("zai_api_key")
+                        yield from self._key_row("cloudflare_api_key")
+                        yield from self._key_row("longcat_api_key")
+                        yield from self._key_row("sealion_api_key")
 
                         # ── Generation ───────────────────────────────────────────────
                 # T893 — THE USER: "ninfer settings should have their own new tab ... next to

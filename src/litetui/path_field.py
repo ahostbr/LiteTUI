@@ -67,7 +67,7 @@ def choose(name: str, value: str, title: str) -> str | None:
     out, _ = process.communicate()
     if process.returncode != 0:
         raise NoDialog(NO_DIALOG)
-    chosen = out.decode("utf-8").strip()
+    chosen = (out or "").strip()    # ttyguard.popen hands text over, already read as utf-8
     if not chosen:
         return None
     chosen = os.path.normpath(chosen)

@@ -158,6 +158,21 @@ def test_a_loaded_models_box_shows_its_size_and_says_a_new_number_reloads(owned_
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("backend,words", [("lmstudio", "It will be loaded with this size."),
+                                           ("custom", "your server is not changed")])
+def test_a_model_that_is_not_loaded_is_not_called_loaded(owned_app, backend, words):
+    async def main():
+        app = owned_app()
+        app.backend._model_info_sync = lambda key: (262144, "llm", False)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            cc.ask(app, backend, "iq3_s", lambda tokens: None)
+            await pilot.pause()
+            hint = str(app.screen.query_one("#context-hint").render())
+            assert words in hint and "is loaded" not in hint
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("target", ["a", "b"])
 def test_a_new_size_for_a_loaded_model_loads_it_again(monkeypatch, target):
     app, seen = _local_app("a")

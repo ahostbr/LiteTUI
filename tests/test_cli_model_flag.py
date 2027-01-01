@@ -15,6 +15,7 @@ class _FakeApp(SimpleNamespace):
             _cli_initial_model=cli_model,
             _cli_system_prompt=None,
             _first_prompt=None,
+            _rpc=False,
             available_models=[r.key for r in rows],
             model_rows={r.key: r for r in rows},
             _said=[],
@@ -92,11 +93,32 @@ def test_unloaded_model_fails_loudly():
     assert any("NOT loaded" in s for s in app._said)
 
 
+def test_a_saved_model_nobody_typed_is_said_plainly_and_blocks_nothing():
+    rows = [ModelRow(key="cold-7b", path=None, source="server", loaded=False)]
+    app = _FakeApp("cold-7b", "cold-7b", rows)
+    app._launch_asked_model = False
+    _run(app)
+    assert app._said == ["cold-7b is not loaded yet. /model to load it or pick another."]
+    assert getattr(app, "_cli_launch_error", None) is None
+
+
+def test_a_saved_thinking_level_is_not_asked_of_a_model_that_is_not_loaded():
+    rows = [ModelRow(key="cold-7b", path=None, source="server", loaded=False)]
+    app = _FakeApp("cold-7b", "cold-7b", rows)
+    app._launch_asked_model = app._launch_asked_thinking = False
+    app._cli_thinking_level = "medium"
+    app.backend = SimpleNamespace(name="lmstudio")  # nothing else: a probe would fail on it
+    _run(app)
+    assert app._said == ["cold-7b is not loaded yet. /model to load it or pick another."]
+    assert getattr(app, "_cli_launch_error", None) is None
+
+
 def test_missing_model_fails_loudly():
     rows = [
         ModelRow(key="big-27b", path=None, source="server", loaded=True),
     ]
     app = _FakeApp("big-27b", "ghost-99b", rows)
+    app._rpc = True  # where the connect does not say it, the launch does
     _run(app)
     assert app.model_id == "big-27b"  # unchanged
     assert any("not found" in s for s in app._said)

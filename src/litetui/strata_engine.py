@@ -514,7 +514,7 @@ def start(settings, *, healthy, spawn=ttyguard.popen, notice=None, progress=None
 
 def spawn_server(settings, *, healthy, spawn, notice, label: str, plan, refuse, log,
                  timeout: float, progress=None, cancel=None,
-                 ready_marker: str = STRATA_READY_MARKER) -> OwnedEngine:
+                 ready_marker: str = STRATA_READY_MARKER, early=None) -> OwnedEngine:
     """The start every engine behind Strata's `serve/server.py` shares (Strata, Xolotl, and
     Basalt's fork of it): plan, refuse before anything spawns, spawn into the log, adopt the
     process into a kill-on-close job, wait for the server's ready line. The launcher passes its
@@ -558,7 +558,7 @@ def spawn_server(settings, *, healthy, spawn, notice, label: str, plan, refuse, 
     # The shared wait (T1311): a stall window, not a wall; /engine stop's cancel ends it.
     outcome, fresh = ninfer_engine.wait_for_ready(lp, start_off, proc, host, healthy=healthy,
                                                   ready_marker=ready_marker, stall_s=timeout,
-                                                  interval=1.0, cancel=cancel, progress=progress)
+                                                  interval=1.0, cancel=cancel, progress=progress, early=early)
     if outcome == "ready":
         write_owner_record(owned, label)      # T1355: what a later seat of this LiteTUI stops it by
         atexit.register(ninfer_engine.stop, owned)

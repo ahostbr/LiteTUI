@@ -47,6 +47,24 @@ def install_commands(name):
     return make + [[uv, 'pip', 'install', '--python', str(interpreter())] + locked(name)]
 
 
+#: Microsoft's C++ runtime (NOTICE.txt beside it). ctranslate2 and onnxruntime need it, Windows does not bring it
+#: and their wheels do not either; installing it for a whole PC asks for administrator rights.
+RUNTIME = Path(__file__).parent / 'data' / 'vcruntime'
+#: Read by the voice folder's Python at every start, before any package. A runtime installed on the PC wins.
+RUNTIME_PTH = (r"""import sys; exec("import ctypes, os\nfor n in ('msvcp140.dll', 'msvcp140_1.dll'):\n """
+               r"""try: ctypes.WinDLL(n)\n except OSError: ctypes.WinDLL(os.path.join(sys.prefix, 'vcruntime', n))")""" + "\n")
+
+
+def bring_runtime():
+    """Put the runtime into the voice folder, so that nobody has to install or click anything."""
+    if os.name != 'nt':
+        return
+    shutil.copytree(RUNTIME, folder() / 'vcruntime', dirs_exist_ok=True)
+    site = folder() / 'Lib' / 'site-packages'
+    site.mkdir(parents=True, exist_ok=True)
+    (site / 'litetui-vcruntime.pth').write_text(RUNTIME_PTH, encoding='utf-8')
+
+
 def install(name, timeout):
     """Fetch one list into the voice folder; CalledProcessError says what the installer said."""
     from litetui import ttyguard
@@ -55,6 +73,7 @@ def install(name, timeout):
         done = ttyguard.run(command, timeout=timeout)
         if done.returncode:
             raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    bring_runtime()
     optional_python.invalidate()
 
 

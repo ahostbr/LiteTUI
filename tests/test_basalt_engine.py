@@ -734,3 +734,21 @@ def test_has_inkling_pack_looks_at_every_listed_pack(tmp_path):
     _pack_with_arch(b, "inkling2")
     assert eng.has_inkling_pack(settings)
 
+
+
+def test_the_memory_note_is_said_once_while_loading_with_the_engines_numbers(tmp_path):
+    """The line as Basalt printed it; nothing is said when it is missing."""
+    line = ("[server] warning: model 63.8 GiB, free VRAM + RAM 57.5 GiB: the rest is read from the SSD "
+            "while generating (slow)\n")
+    assert eng.memory_note("weights  loaded\n") is None
+    log = tmp_path / "basalt.log"
+    log.write_text(line, encoding="utf-8")
+    said = []
+    state = iter([None, None])
+    proc = type("Proc", (), {"poll": lambda self: next(state, 0)})()
+    outcome, _ = ninfer_engine.wait_for_ready(log, 0, proc, "http://127.0.0.1:9", healthy=lambda host: False,
+                                              ready_marker="weights  loaded", stall_s=30, interval=0.01,
+                                              progress=said.append, early=eng.memory_note)
+    assert outcome == "exited"
+    assert said == ["This model wants 63.8 GiB of memory, 57.5 GiB are free. It runs, but slower, "
+                    "because the rest is read from the SSD."]

@@ -90,7 +90,7 @@ def _backend(host: str, **settings) -> BasaltBackend:
 
 def test_basalt_is_a_listed_engine_backend_the_factory_builds():
     assert "basalt" in llm_backend.BACKEND_NAMES and "basalt" in llm_backend.ENGINE_BACKENDS
-    assert "Flash-Next" in llm_backend.backend_label("basalt")
+    assert "Flash Next" in llm_backend.backend_label("basalt")
     assert "basalt" in dict(llm_backend.visible_backends())
     backend = llm_backend.make_backend(Settings(backend="basalt"))
     assert isinstance(backend, BasaltBackend) and backend.name == "basalt" and backend.label == "Basalt"
